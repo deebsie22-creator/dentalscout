@@ -1,0 +1,2147 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="DentalScout" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>DentalScout PL — Wyszukiwarka i Planer Tras Stomatologicznych</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; background: #f8fafc; color: #0f172a; }
+    #map { width: 100%; height: 100%; min-height: 360px; z-index: 1; }
+    .custom-pin {
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 9999px; color: #fff; font-weight: 700; font-size: 11px;
+      border: 2px solid #fff; box-shadow: 0 2px 6px rgba(15,23,42,.35);
+      transition: transform .12s ease;
+    }
+    .custom-pin:hover { transform: scale(1.16); }
+    .pin-parking {
+      background: #1d4ed8; border-radius: 6px; font-size: 11px; font-weight: 800;
+      width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
+      color: #fff; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(29,78,216,.45);
+    }
+    .leaflet-popup-content { margin: 10px 12px; font-size: 12.5px; line-height: 1.4; }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    @media (max-width: 1023px) {
+      #sidebarPanel { height: calc(100vh - 116px); height: calc(100dvh - 116px - env(safe-area-inset-bottom)); }
+      #mapPanel { height: calc(100vh - 116px); height: calc(100dvh - 116px - env(safe-area-inset-bottom)); }
+      #mobileNav { height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); }
+      .mobile-hidden { display: none !important; }
+    }
+    @media (min-width: 1024px) {
+      #sidebarPanel { width: 450px; flex-shrink: 0; height: calc(100vh - 60px); }
+      #mapPanel { flex: 1; height: calc(100vh - 60px); display: block !important; }
+      #mobileNav { display: none !important; }
+      .mobile-hidden { display: flex !important; }
+    }
+  </style>
+</head>
+<body class="overflow-hidden">
+
+  <!-- TOP BAR -->
+  <header class="h-[60px] bg-white border-b border-slate-200 px-3 lg:px-4 flex items-center justify-between gap-2 relative z-30">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0">DS</div>
+      <div class="min-w-0">
+        <div class="font-bold text-sm lg:text-base leading-tight text-slate-900 truncate">DentalScout PL</div>
+        <div class="text-[11px] text-slate-500 leading-tight truncate" id="headerStats">CRM: 0 · Kandydaci: 0 · Postęp: 0</div>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button onclick="openModal('crmImportModal')" class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700">Import .xlsx</button>
+      <button onclick="openModal('exportModal')" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-teal-700 hover:bg-teal-800 text-white">Eksport .xlsx</button>
+      <button onclick="openModal('settingsModal')" class="px-2 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700" title="Ustawienia API i czarnej listy">API / ⚙</button>
+    </div>
+  </header>
+
+  <!-- DEMO & SANDBOX BANNER -->
+  <div id="envBanner" class="hidden bg-amber-50 border-b border-amber-200 text-amber-900 text-xs px-3 py-1.5 flex items-center justify-between gap-2 relative z-20">
+    <span id="envBannerText"></span>
+    <button onclick="document.getElementById('envBanner').classList.add('hidden')" class="text-amber-700 hover:text-amber-900 font-bold px-1">×</button>
+  </div>
+
+  <!-- MAIN WORKSPACE -->
+  <div class="flex flex-col lg:flex-row relative">
+
+    <!-- LEFT SIDEBAR -->
+    <aside id="sidebarPanel" class="bg-white border-r border-slate-200 flex flex-col overflow-hidden">
+      <!-- Desktop Tabs -->
+      <nav class="hidden lg:grid grid-cols-4 border-b border-slate-200 bg-slate-50 text-xs font-semibold shrink-0">
+        <button data-tab="search" onclick="switchTab('search')" class="tab-btn py-2.5 border-b-2 border-teal-700 text-teal-800 bg-white">Szukaj</button>
+        <button data-tab="list" onclick="switchTab('list')" class="tab-btn py-2.5 border-b-2 border-transparent text-slate-600 hover:text-slate-900">Lista (<span id="tabListCount">0</span>)</button>
+        <button data-tab="route" onclick="switchTab('route')" class="tab-btn py-2.5 border-b-2 border-transparent text-slate-600 hover:text-slate-900">Trasa</button>
+        <button data-tab="crm" onclick="switchTab('crm')" class="tab-btn py-2.5 border-b-2 border-transparent text-slate-600 hover:text-slate-900">CRM (<span id="tabCrmCount">0</span>)</button>
+      </nav>
+
+      <!-- TAB: SEARCH -->
+      <section id="tab-search" class="tab-pane flex-1 overflow-y-auto scrollbar-thin p-3 space-y-3">
+        <!-- Demo Info Card -->
+        <div id="demoBadge" class="rounded-xl bg-teal-50 border border-teal-200 p-2.5 text-xs text-teal-900 flex items-center justify-between gap-2">
+          <div>
+            <div class="font-semibold">Zestaw testowy (Gdańsk DEMO)</div>
+            <div class="text-[11px] text-teal-800/80">Możesz wyczyścić go lub od razu wyszukać prawdziwe miejsca na mapie.</div>
+          </div>
+          <button onclick="clearDemoData()" class="shrink-0 px-2 py-1 rounded-lg bg-white border border-teal-300 text-teal-800 hover:bg-teal-100 text-[11px] font-medium">Wyczyść</button>
+        </div>
+
+        <!-- City Jump -->
+        <div class="rounded-xl border border-slate-200 p-3 space-y-2 bg-white">
+          <div class="text-xs font-semibold text-slate-800">1. Przeskocz do miasta / adresu</div>
+          <div class="flex gap-1.5">
+            <input id="cityQueryInput" type="text" placeholder="Np. Gdańsk, Olsztyn, Wrzeszcz..." class="flex-1 text-xs border border-slate-300 rounded-lg px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-teal-600" onkeydown="if(event.key==='Enter') jumpToCity()" />
+            <button onclick="jumpToCity()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium shrink-0">Idź</button>
+          </div>
+          <div class="flex flex-wrap gap-1">
+            <button onclick="quickCity('Gdańsk')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Gdańsk</button>
+            <button onclick="quickCity('Warszawa')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Warszawa</button>
+            <button onclick="quickCity('Olsztyn')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Olsztyn</button>
+            <button onclick="quickCity('Gdynia')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Gdynia</button>
+            <button onclick="quickCity('Sopot')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Sopot</button>
+            <button onclick="quickCity('Katowice')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Katowice</button>
+            <button onclick="quickCity('Tarnowskie Góry')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Tarnowskie Góry</button>
+            <button onclick="quickCity('Białystok')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Białystok</button>
+            <button onclick="quickCity('Kraków')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Kraków</button>
+            <button onclick="quickCity('Wrocław')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Wrocław</button>
+            <button onclick="quickCity('Poznań')" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-100 hover:bg-teal-100 hover:text-teal-800">Poznań</button>
+          </div>
+          <div id="cityStatus" class="text-[11px] text-slate-500"></div>
+        </div>
+
+        <!-- Live Search -->
+        <div class="rounded-xl border border-slate-200 p-3 space-y-2.5 bg-white">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-semibold text-slate-800">2. Pobierz nowych klientów na mapie (LIVE)</div>
+            <span id="zoomBadge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">Zoom: --</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1 text-[11px]">
+            <label class="flex items-center justify-center gap-1 border rounded-lg py-1.5 cursor-pointer bg-slate-50 has-[:checked]:bg-teal-50 has-[:checked]:border-teal-600 has-[:checked]:text-teal-800 font-medium">
+              <input type="radio" name="searchSource" value="osm" checked class="sr-only" /> OSM (darm.)
+            </label>
+            <label class="flex items-center justify-center gap-1 border rounded-lg py-1.5 cursor-pointer bg-slate-50 has-[:checked]:bg-teal-50 has-[:checked]:border-teal-600 has-[:checked]:text-teal-800 font-medium">
+              <input type="radio" name="searchSource" value="google" class="sr-only" /> Google API
+            </label>
+            <label class="flex items-center justify-center gap-1 border rounded-lg py-1.5 cursor-pointer bg-slate-50 has-[:checked]:bg-teal-50 has-[:checked]:border-teal-600 has-[:checked]:text-teal-800 font-medium">
+              <input type="radio" name="searchSource" value="both" class="sr-only" /> Oba źródła
+            </label>
+          </div>
+          <button id="liveSearchBtn" onclick="runLiveSearch()" class="w-full py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-semibold shadow-sm">
+            Szukaj klinik i laboratoriów w widoku mapy
+          </button>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button onclick="zoomToSearchable()" class="py-1.5 px-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-medium text-slate-700">Przybliż do zakresu</button>
+            <button onclick="fetchParkingsOSM()" class="py-1.5 px-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[11px] font-medium text-blue-800">Znajdź parkingi (OSM)</button>
+          </div>
+          <div class="flex gap-1.5">
+            <button onclick="openModal('leadImportModal')" class="flex-1 py-1.5 px-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-medium text-slate-700">Wgraj listę CSV/XLSX</button>
+            <button onclick="openModal('addManualModal')" class="flex-1 py-1.5 px-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-medium text-slate-700">+ Dodaj punkt ręcznie</button>
+          </div>
+          <div id="liveSearchStatus" class="text-[11px] text-slate-600 min-h-[16px]"></div>
+        </div>
+
+        <!-- Spatial Filter Modes -->
+        <div class="rounded-xl border border-slate-200 p-3 space-y-2.5 bg-white">
+          <div class="text-xs font-semibold text-slate-800">3. Tryb filtrowania obszaru</div>
+          <select id="spatialMode" onchange="changeSpatialMode(this.value)" class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white">
+            <option value="bbox">Widok / cała okolica (brak dodatkowego cięcia)</option>
+            <option value="line">Linia graniczna (np. Al. Jerozolimskie)</option>
+            <option value="polygon">Własny wielokąt (strefa na mapie)</option>
+            <option value="corridor">Korytarz trasowy („po drodze”)</option>
+            <option value="pin">Pinezka / GPS („z buta”)</option>
+          </select>
+
+          <div id="mode-line" class="hidden space-y-2 pt-1 text-xs">
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="startDrawLine()" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white text-[11px]">Rysuj 2 punkty na mapie</button>
+              <button onclick="applyJerozolimskiePreset()" class="px-2.5 py-1 rounded-lg bg-violet-100 text-violet-800 hover:bg-violet-200 text-[11px] font-medium">Preset: Al. Jerozolimskie</button>
+              <button onclick="clearSpatialShape()" class="px-2 py-1 rounded-lg border text-[11px]">Wyczyść</button>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-slate-600">Zostaw stronę:</span>
+              <select id="lineSide" onchange="state.lineSide=this.value; refreshAll();" class="text-xs border rounded px-2 py-1">
+                <option value="north">Na północ</option>
+                <option value="south">Na południe</option>
+                <option value="east">Na wschód</option>
+                <option value="west">Na zachód</option>
+                <option value="all">Wszystkie</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="mode-polygon" class="hidden space-y-2 pt-1 text-xs">
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="startDrawPolygon()" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white text-[11px]">Rysuj strefę (klikaj narożniki)</button>
+              <button onclick="finishPolygon()" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px]">Zamknij strefę</button>
+              <button onclick="clearSpatialShape()" class="px-2 py-1 rounded-lg border text-[11px]">Wyczyść</button>
+            </div>
+          </div>
+
+          <div id="mode-corridor" class="hidden space-y-2 pt-1 text-xs">
+            <input id="corridorStart" type="text" placeholder="Start, np. Olsztyn" class="w-full text-xs border rounded-lg px-2.5 py-1.5" />
+            <input id="corridorEnd" type="text" placeholder="Cel, np. Warszawa" class="w-full text-xs border rounded-lg px-2.5 py-1.5" />
+            <div class="flex items-center justify-between text-[11px]">
+              <span>Szerokość korytarza: <strong id="corridorWidthLabel">5 km</strong></span>
+              <input id="corridorWidth" type="range" min="1" max="15" value="5" oninput="document.getElementById('corridorWidthLabel').textContent=this.value+' km'; state.corridorKm=Number(this.value); refreshAll();" />
+            </div>
+            <button onclick="buildCorridor()" class="w-full py-1.5 rounded-lg bg-slate-800 text-white text-[11px] font-medium">Wyznacz korytarz</button>
+          </div>
+
+          <div id="mode-pin" class="hidden space-y-2 pt-1 text-xs">
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="startPickPin()" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white text-[11px]">Kliknij pinezkę na mapie</button>
+              <button onclick="useMyGPS()" class="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 text-[11px] font-medium">Moja lokalizacja (GPS)</button>
+              <button onclick="clearSpatialShape()" class="px-2 py-1 rounded-lg border text-[11px]">Wyczyść</button>
+            </div>
+            <div class="flex items-center justify-between text-[11px]">
+              <span>Promień marszu: <strong id="pinRadiusLabel">1.5 km</strong></span>
+              <input id="pinRadius" type="range" min="0.3" max="10" step="0.1" value="1.5" oninput="document.getElementById('pinRadiusLabel').textContent=this.value+' km'; state.pinRadiusKm=Number(this.value); drawSpatialShape(); refreshAll();" />
+            </div>
+          </div>
+          <div id="spatialHint" class="text-[11px] text-slate-500"></div>
+        </div>
+
+        <!-- Diagnostic Log -->
+        <details id="logDetails" class="rounded-xl border border-slate-200 bg-slate-50 text-xs">
+          <summary class="px-3 py-2 font-semibold text-slate-700 cursor-pointer flex items-center justify-between">
+            <span>Log wyszukiwania / diagnostyka</span>
+            <span id="logCount" class="text-[10px] bg-slate-200 px-1.5 py-0.5 rounded-full">0</span>
+          </summary>
+          <div class="px-3 pb-2.5 space-y-2 border-t border-slate-200 pt-2">
+            <div id="searchLogBox" class="max-h-36 overflow-y-auto scrollbar-thin font-mono text-[10.5px] space-y-1 text-slate-700 bg-white border border-slate-200 rounded-lg p-2">
+              <div class="text-slate-400">Brak wpisów.</div>
+            </div>
+            <div class="flex gap-1.5">
+              <button onclick="copyLog()" class="flex-1 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px]">Kopiuj log</button>
+              <button onclick="clearLog()" class="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px]">Wyczyść</button>
+              <button onclick="downloadSelfHtml()" class="flex-1 py-1 rounded bg-slate-800 text-white hover:bg-slate-900 text-[11px]">Pobierz .html</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- TAB: LIST -->
+      <section id="tab-list" class="tab-pane hidden flex-1 flex flex-col overflow-hidden">
+        <div class="p-3 border-b border-slate-200 space-y-2 bg-slate-50 shrink-0">
+          <!-- Mode Switch -->
+          <div class="grid grid-cols-4 gap-1 text-[10.5px] font-semibold">
+            <button data-mode="new" onclick="setListMode('new')" class="mode-btn py-1.5 rounded-lg bg-teal-700 text-white">Nowi</button>
+            <button data-mode="return" onclick="setListMode('return')" class="mode-btn py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600">Powroty</button>
+            <button data-mode="hot" onclick="setListMode('hot')" class="mode-btn py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600">Gorące</button>
+            <button data-mode="all" onclick="setListMode('all')" class="mode-btn py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600">Wszystko</button>
+          </div>
+
+          <!-- Text Search -->
+          <div class="relative">
+            <input id="listSearchInput" type="text" placeholder="Szukaj po nazwie, adresie, tagach..." oninput="state.textFilter=this.value; refreshAll();" class="w-full text-xs border border-slate-300 rounded-lg pl-2.5 pr-8 py-2 bg-white" />
+            <button onclick="document.getElementById('listSearchInput').value=''; state.textFilter=''; refreshAll();" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 font-bold text-sm">×</button>
+          </div>
+
+          <!-- Type Chips -->
+          <div class="flex flex-wrap gap-1 text-[11px]">
+            <label class="cursor-pointer px-2 py-0.5 rounded-full border bg-violet-50 border-violet-300 text-violet-800 has-[:checked]:bg-violet-600 has-[:checked]:text-white"><input type="checkbox" class="sr-only type-filter" value="LAB" checked onchange="refreshAll()" /> LAB</label>
+            <label class="cursor-pointer px-2 py-0.5 rounded-full border bg-sky-50 border-sky-300 text-sky-800 has-[:checked]:bg-sky-600 has-[:checked]:text-white"><input type="checkbox" class="sr-only type-filter" value="CAD/CAM" checked onchange="refreshAll()" /> CAD/CAM</label>
+            <label class="cursor-pointer px-2 py-0.5 rounded-full border bg-teal-50 border-teal-300 text-teal-800 has-[:checked]:bg-teal-700 has-[:checked]:text-white"><input type="checkbox" class="sr-only type-filter" value="Klinika A" checked onchange="refreshAll()" /> Klinika A</label>
+            <label class="cursor-pointer px-2 py-0.5 rounded-full border bg-slate-100 border-slate-300 text-slate-700 has-[:checked]:bg-slate-700 has-[:checked]:text-white"><input type="checkbox" class="sr-only type-filter" value="Klinika B" checked onchange="refreshAll()" /> Klinika B</label>
+            <label class="ml-auto flex items-center gap-1 text-[10.5px] text-slate-600 cursor-pointer">
+              <input id="hideBlacklistChk" type="checkbox" checked onchange="state.hideBlacklist=this.checked; refreshAll();" /> Ukryj zaopatrzenie
+            </label>
+          </div>
+
+          <!-- Review & rating filter -->
+          <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
+            <div>Min. opinii: <strong id="minRevLbl">0</strong> <input id="minRevRange" type="range" min="0" max="300" step="10" value="0" class="w-full" oninput="state.minReviews=Number(this.value); document.getElementById('minRevLbl').textContent=this.value; refreshAll();" /></div>
+            <div>Min. ocena: <strong id="minRatLbl">0.0</strong> <input id="minRatRange" type="range" min="0" max="5" step="0.5" value="0" class="w-full" oninput="state.minRating=Number(this.value); document.getElementById('minRatLbl').textContent=Number(this.value).toFixed(1); refreshAll();" /></div>
+          </div>
+
+          <div id="hiddenSummary" class="text-[10.5px] text-slate-500 flex items-center justify-between gap-2">
+            <span>Widoczne: 0</span>
+            <button onclick="resetFilters()" class="text-teal-700 hover:underline font-medium">Resetuj filtry</button>
+          </div>
+        </div>
+        <div id="candidateList" class="flex-1 overflow-y-auto scrollbar-thin p-2.5 space-y-2 bg-slate-50/40"></div>
+      </section>
+
+      <!-- TAB: ROUTE -->
+      <section id="tab-route" class="tab-pane hidden flex-1 overflow-y-auto scrollbar-thin p-3 space-y-3">
+        <div class="rounded-xl border border-slate-200 p-3 space-y-2.5 bg-white text-xs">
+          <div class="font-semibold text-slate-800">Generator tras „Park & Walk”</div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="space-y-0.5"><span class="text-[11px] text-slate-500">Liczba dni (1–5)</span><input id="rtDays" type="number" min="1" max="5" value="2" class="w-full border rounded-lg px-2 py-1.5" /></label>
+            <label class="space-y-0.5"><span class="text-[11px] text-slate-500">Max klientów/dzień</span><input id="rtMaxPerDay" type="number" min="3" max="25" value="15" class="w-full border rounded-lg px-2 py-1.5" /></label>
+            <label class="space-y-0.5"><span class="text-[11px] text-slate-500">Promień klastra (m)</span><input id="rtClusterM" type="number" min="200" max="2000" step="100" value="600" class="w-full border rounded-lg px-2 py-1.5" /></label>
+            <label class="space-y-0.5"><span class="text-[11px] text-slate-500">Czas wizyty (min)</span><input id="rtVisitMin" type="number" min="5" max="45" value="12" class="w-full border rounded-lg px-2 py-1.5" /></label>
+          </div>
+          <input id="rtOrigin" type="text" placeholder="Start wyjazdu (opcjonalnie, np. Olsztyn)" class="w-full border rounded-lg px-2.5 py-1.5" />
+          <input id="rtHotel" type="text" placeholder="Hotel / baza noclegowa (opcjonalnie)" class="w-full border rounded-lg px-2.5 py-1.5" />
+          <input id="rtExit" type="text" placeholder="Kierunek wylotu ostatniego dnia (np. Tarnowskie Góry)" class="w-full border rounded-lg px-2.5 py-1.5" />
+          <div id="rtDayConfigs" class="space-y-1.5"></div>
+          <button onclick="generateRoutes()" class="w-full py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold">Ułóż trasy z widocznych punktów</button>
+        </div>
+        <div id="routeOutput" class="space-y-3"></div>
+      </section>
+
+      <!-- TAB: CRM -->
+      <section id="tab-crm" class="tab-pane hidden flex-1 flex flex-col overflow-hidden">
+        <div class="p-3 border-b border-slate-200 bg-slate-50 space-y-2 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-semibold text-slate-800">Baza CRM (wykluczenia & notatki)</div>
+            <button onclick="openModal('crmImportModal')" class="px-2 py-1 rounded-lg bg-teal-700 text-white text-[11px] font-medium">+ Wgraj .xlsx</button>
+          </div>
+          <div id="crmSummaryBadges" class="flex flex-wrap gap-1 text-[10.5px]"></div>
+          <div id="crmImportReport" class="hidden rounded-lg bg-emerald-50 border border-emerald-200 p-2 text-[11px] text-emerald-900"></div>
+          <input id="crmFilterInput" type="text" placeholder="Filtruj CRM (nazwa, miasto, notatka)..." oninput="renderCrmTab()" class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white" />
+        </div>
+        <div id="crmList" class="flex-1 overflow-y-auto scrollbar-thin p-2.5 space-y-1.5 bg-slate-50/40"></div>
+        <div class="p-2 border-t border-slate-200 bg-white flex gap-1.5 shrink-0">
+          <button onclick="restoreDemoData()" class="flex-1 py-1.5 text-[11px] rounded-lg border border-slate-200 hover:bg-slate-50">Przywróć DEMO</button>
+          <button onclick="clearAllCrm()" class="flex-1 py-1.5 text-[11px] rounded-lg border border-red-200 text-red-700 hover:bg-red-50">Wyczyść CRM</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- RIGHT MAP -->
+    <main id="mapPanel" class="relative mobile-hidden">
+      <div id="map"></div>
+      <div id="drawHintOverlay" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-[1000] bg-slate-900/90 text-white text-xs px-3 py-1.5 rounded-full shadow-lg"></div>
+      <!-- Legend -->
+      <div class="hidden sm:flex absolute bottom-3 left-3 z-[500] bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-2.5 py-1.5 gap-2.5 text-[10.5px] shadow-sm">
+        <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block"></i> LAB</span>
+        <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-sky-600 inline-block"></i> CAD/CAM</span>
+        <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-teal-700 inline-block"></i> Klinika A</span>
+        <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></i> Klinika B</span>
+        <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block"></i> Odwiedzone</span>
+        <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-blue-700 inline-block"></i> Parking</span>
+      </div>
+    </main>
+  </div>
+
+  <!-- MOBILE BOTTOM NAV -->
+  <nav id="mobileNav" class="fixed bottom-0 inset-x-0 h-[56px] bg-white border-t border-slate-200 grid grid-cols-5 z-40 text-[10px] font-semibold">
+    <button data-mtab="map" onclick="switchMobileTab('map')" class="mtab-btn flex flex-col items-center justify-center text-slate-500">🗺<span>Mapa</span></button>
+    <button data-mtab="search" onclick="switchMobileTab('search')" class="mtab-btn flex flex-col items-center justify-center text-teal-700">🔍<span>Szukaj</span></button>
+    <button data-mtab="list" onclick="switchMobileTab('list')" class="mtab-btn flex flex-col items-center justify-center text-slate-500">📋<span>Lista</span></button>
+    <button data-mtab="route" onclick="switchMobileTab('route')" class="mtab-btn flex flex-col items-center justify-center text-slate-500">🧭<span>Trasa</span></button>
+    <button data-mtab="crm" onclick="switchMobileTab('crm')" class="mtab-btn flex flex-col items-center justify-center text-slate-500">🗂<span>CRM</span></button>
+  </nav>
+
+  <!-- MODAL: CLIENT CARD -->
+  <div id="clientModal" class="hidden fixed inset-0 bg-slate-900/50 z-[2000] flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[92dvh] overflow-y-auto scrollbar-thin shadow-2xl pb-[env(safe-area-inset-bottom)]">
+      <div class="sticky top-0 bg-white border-b border-slate-200 px-4 py-3 flex items-start justify-between gap-2 z-10">
+        <div>
+          <div id="cmBadges" class="flex flex-wrap gap-1 mb-1"></div>
+          <h2 id="cmName" class="font-bold text-base text-slate-900 leading-snug"></h2>
+          <div id="cmAddress" class="text-xs text-slate-500"></div>
+        </div>
+        <button onclick="closeModal('clientModal')" class="text-slate-400 hover:text-slate-800 text-xl font-bold leading-none px-1">×</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div id="cmMeta" class="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5"></div>
+        <div id="cmActions" class="grid grid-cols-4 gap-1.5"></div>
+
+        <div>
+          <div class="font-semibold text-slate-700 mb-1.5">Wynik wizyty (1 klik):</div>
+          <div id="cmOutcomePills" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <div>
+          <div class="font-semibold text-slate-700 mb-1.5">Produkty / zainteresowanie:</div>
+          <div id="cmProductPills" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <label class="block"><span class="text-[11px] text-slate-500">Telefon</span><input id="cmPhone" type="text" class="mt-0.5 w-full border rounded-lg px-2.5 py-1.5" /></label>
+          <label class="block"><span class="text-[11px] text-slate-500">Email</span><input id="cmEmail" type="text" class="mt-0.5 w-full border rounded-lg px-2.5 py-1.5" /></label>
+          <label class="block sm:col-span-2"><span class="text-[11px] text-slate-500">NIP</span><input id="cmNip" type="text" class="mt-0.5 w-full border rounded-lg px-2.5 py-1.5" /></label>
+        </div>
+
+        <label class="block"><span class="text-[11px] text-slate-500">Notatka z wizyty</span><textarea id="cmNote" rows="3" class="mt-0.5 w-full border rounded-lg px-2.5 py-1.5"></textarea></label>
+        <label class="block"><span class="text-[11px] text-slate-500">Adnotacja Opiekuna (kolejka zadań)</span><textarea id="cmOwnerNote" rows="2" class="mt-0.5 w-full border rounded-lg px-2.5 py-1.5"></textarea></label>
+
+        <div class="flex gap-2 pt-1">
+          <button onclick="saveVisitCard()" class="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold">Zapisz wizytę (offline)</button>
+          <button onclick="closeModal('clientModal')" class="px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 font-medium">Anuluj</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CRM IMPORT -->
+  <div id="crmImportModal" class="hidden fixed inset-0 bg-slate-900/50 z-[2000] flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm">Import bazy CRM (.xlsx / .xls / .csv)</h3>
+        <button onclick="closeModal('crmImportModal')" class="text-xl text-slate-400 hover:text-slate-800 leading-none">×</button>
+      </div>
+      <p class="text-xs text-slate-600">Obsługiwany układ kolumn: <code class="bg-slate-100 px-1 rounded">Dzień tygodnia</code>, <code class="bg-slate-100 px-1 rounded">Nazwa</code>, <code class="bg-slate-100 px-1 rounded">NIP</code>, <code class="bg-slate-100 px-1 rounded">Email</code>, <code class="bg-slate-100 px-1 rounded">Telefon</code>, <code class="bg-slate-100 px-1 rounded">Adres</code>, <code class="bg-slate-100 px-1 rounded">Notatka</code>, <code class="bg-slate-100 px-1 rounded">Adnotacja Opiekuna</code>.</p>
+      <label id="crmDropZone" class="block border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer hover:border-teal-600 hover:bg-teal-50/40">
+        <div class="text-xs font-semibold text-slate-700">Kliknij lub upuść plik Excel tutaj</div>
+        <div class="text-[11px] text-slate-400 mt-1">Aplikacja sama naprawi przesunięte e-maile/adresy i wytnie nagłówki miesięcy.</div>
+        <input id="crmFileInput" type="file" accept=".xlsx,.xls,.csv" class="sr-only" onchange="handleCrmFile(this.files[0])" />
+      </label>
+      <label class="flex items-center gap-2 text-xs text-slate-600">
+        <input id="crmReplaceChk" type="checkbox" checked /> Zastąp aktualną bazę CRM (w tym dane DEMO)
+      </label>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORT NEW LEADS CSV/XLSX -->
+  <div id="leadImportModal" class="hidden fixed inset-0 bg-slate-900/50 z-[2000] flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm">Import listy kandydatów (CSV / XLSX)</h3>
+        <button onclick="closeModal('leadImportModal')" class="text-xl text-slate-400 hover:text-slate-800 leading-none">×</button>
+      </div>
+      <p class="text-xs text-slate-600">Kolumny: <code class="bg-slate-100 px-1 rounded">Nazwa</code>, <code class="bg-slate-100 px-1 rounded">Adres</code>, <code class="bg-slate-100 px-1 rounded">Telefon</code>, <code class="bg-slate-100 px-1 rounded">Email</code>, <code class="bg-slate-100 px-1 rounded">WWW</code>, <code class="bg-slate-100 px-1 rounded">Godziny</code>, <code class="bg-slate-100 px-1 rounded">Ocena</code>, <code class="bg-slate-100 px-1 rounded">Opinie</code>, <code class="bg-slate-100 px-1 rounded">Lat</code>, <code class="bg-slate-100 px-1 rounded">Lng</code>.</p>
+      <input type="file" accept=".xlsx,.xls,.csv" onchange="handleLeadFile(this.files[0])" class="w-full text-xs border rounded-lg p-2" />
+      <p class="text-[11px] text-slate-500">Punkty bez współrzędnych spróbują się umieścić w środku widoku mapy z lekkim rozsunięciem (albo możesz użyć współrzędnych z pliku).</p>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD MANUAL LEAD -->
+  <div id="addManualModal" class="hidden fixed inset-0 bg-slate-900/50 z-[2000] flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 space-y-2.5 shadow-2xl text-xs">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm">Dodaj punkt ręcznie</h3>
+        <button onclick="closeModal('addManualModal')" class="text-xl text-slate-400 hover:text-slate-800 leading-none">×</button>
+      </div>
+      <input id="manName" type="text" placeholder="Nazwa pracowni / kliniki *" class="w-full border rounded-lg px-2.5 py-2" />
+      <input id="manAddr" type="text" placeholder="Adres, np. Grunwaldzka 10, Gdańsk" class="w-full border rounded-lg px-2.5 py-2" />
+      <div class="grid grid-cols-2 gap-2">
+        <input id="manPhone" type="text" placeholder="Telefon" class="border rounded-lg px-2.5 py-2" />
+        <input id="manHours" type="text" placeholder="Godziny, np. pon.-pt. 08:00-16:00" class="border rounded-lg px-2.5 py-2" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <input id="manWebsite" type="text" placeholder="Strona WWW" class="border rounded-lg px-2.5 py-2" />
+        <input id="manReviews" type="number" placeholder="Liczba opinii Google" class="border rounded-lg px-2.5 py-2" />
+      </div>
+      <div class="text-[11px] text-slate-500">Punkt zostanie dodany w bieżącym środku mapy (możesz później skorygować adres).</div>
+      <button onclick="addManualLead()" class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-semibold">Dodaj do listy</button>
+    </div>
+  </div>
+
+  <!-- MODAL: EXPORT -->
+  <div id="exportModal" class="hidden fixed inset-0 bg-slate-900/50 z-[2000] flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 space-y-2.5 shadow-2xl text-xs">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm">Eksport do Excela (.xlsx)</h3>
+        <button onclick="closeModal('exportModal')" class="text-xl text-slate-400 hover:text-slate-800 leading-none">×</button>
+      </div>
+      <button onclick="exportXlsx('full')" class="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-600 hover:bg-teal-50/40">
+        <div class="font-semibold text-slate-900">1. Pełny CRM + nowe wizyty</div>
+        <div class="text-[11px] text-slate-500">Dokładny układ kolumn z Twojego pliku (<code>Sheet1</code>).</div>
+      </button>
+      <button onclick="exportXlsx('new')" class="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-600 hover:bg-teal-50/40">
+        <div class="font-semibold text-slate-900">2. Tylko nowe notatki z tej sesji</div>
+        <div class="text-[11px] text-slate-500">Łatwe doklejenie na dół głównego Excela.</div>
+      </button>
+      <button onclick="exportXlsx('multi')" class="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-600 hover:bg-teal-50/40">
+        <div class="font-semibold text-slate-900">3. Wieloarkuszowy (+ Kolejka dla Opiekuna)</div>
+        <div class="text-[11px] text-slate-500">Arkusz 2 zawiera wyłącznie gorące leady, oferty i adnotacje opiekuna.</div>
+      </button>
+    </div>
+  </div>
+
+  <!-- MODAL: SETTINGS -->
+  <div id="settingsModal" class="hidden fixed inset-0 bg-slate-900/50 z-[2000] flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 space-y-3 shadow-2xl text-xs max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm">Ustawienia API i czarnej listy</h3>
+        <button onclick="closeModal('settingsModal')" class="text-xl text-slate-400 hover:text-slate-800 leading-none">×</button>
+      </div>
+      <div class="space-y-1.5">
+        <label class="font-semibold text-slate-800 block">Google Places API Key (opcjonalnie)</label>
+        <input id="setGoogleKey" type="password" placeholder="AIza..." class="w-full border rounded-lg px-2.5 py-2 font-mono text-[11px]" />
+        <p class="text-[11px] text-slate-500 leading-relaxed">
+          Klucz zapisuje się wyłącznie lokalnie w Twojej przeglądarce (<code>localStorage</code>). W Google Cloud włącz <strong>Places API (New)</strong>. Uwaga: przy otwieraniu z dysku (<code>file://</code>) niektóre klucze z ograniczeniem domeny mogą zwracać błąd — wtedy uruchom lokalny serwer: <code class="bg-slate-100 px-1 rounded">python3 -m http.server 8000</code>.
+        </p>
+      </div>
+      <div class="space-y-1.5">
+        <label class="font-semibold text-slate-800 block">Zapytania dla Google Places (po 1 w linii)</label>
+        <textarea id="setGoogleQueries" rows="4" class="w-full border rounded-lg px-2.5 py-1.5 font-mono text-[11px]"></textarea>
+      </div>
+      <div class="space-y-1.5">
+        <label class="font-semibold text-slate-800 block">Czarna lista — anty-zaopatrzenie (po przecinku)</label>
+        <textarea id="setBlacklist" rows="3" class="w-full border rounded-lg px-2.5 py-1.5 text-[11px]"></textarea>
+      </div>
+      <button onclick="saveSettings()" class="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold">Zapisz ustawienia</button>
+    </div>
+  </div>
+
+<script>
+// =========================================================================
+// SAFE STORAGE & ENVIRONMENT CHECK
+// =========================================================================
+const STORAGE_KEY = 'dentalscout_pl_v2';
+function safeGet(k) {
+  try { return localStorage.getItem(k); } catch (e) { return null; }
+}
+function safeSet(k, v) {
+  try { localStorage.setItem(k, v); return true; } catch (e) { return false; }
+}
+
+const DEFAULT_BLACKLIST = [
+  'zaopatrzenie','hurtownia','sklep stomatologiczny','dystrybutor',
+  'serwis','apteka','sprzęt medyczny','materiały stomatologiczne',
+  'komis','dental depot','sklep'
+];
+const BLOOD_LAB_WORDS = ['alab','diagnostyka','synevo','punkt pobrań','punkt pobran','laboratorium medyczne','analityczn','badania krwi','diagnostyki laboratoryjnej'];
+const DEFAULT_GOOGLE_QUERIES = [
+  'pracownia protetyczna',
+  'laboratorium protetyczne',
+  'naprawa protez',
+  'klinika stomatologiczna CAD CAM',
+  'centrum implantologii'
+];
+
+const OUTCOMES = [
+  'Zostawiłem katalog','Nie zastałem','Urlop','Niezainteresowani',
+  'Wszystko mają','Wysłać ofertę','Gorący lead','Klient zamknięty'
+];
+const PRODUCTS = [
+  'Skaner (Medit/iTero)','Drukarka / Żywice (Asiga)','Cyrkon / Frezy (Aidite)',
+  'Farbki Biomic','Exocad','Unity','Piece','Materiałówka'
+];
+const DAYS_PL = ['Pon','Wt','Śr','Czw','Pt','Sob'];
+
+// Offline city dictionary (no network required for quick jumps)
+const POLISH_CITIES = {
+  'gdansk': [54.3520, 18.6466, 12],
+  'gdynia': [54.5189, 18.5305, 12],
+  'sopot': [54.4416, 18.5601, 13],
+  'warszawa': [52.22995, 21.01217, 12],
+  'olsztyn': [53.77842, 20.48012, 13],
+  'katowice': [50.26489, 19.02378, 12],
+  'tarnowskie gory': [50.43595, 18.84602, 13],
+  'bialystok': [53.1325, 23.1688, 12],
+  'krakow': [50.0647, 19.9450, 12],
+  'wroclaw': [51.1079, 17.0385, 12],
+  'poznan': [52.4064, 16.9252, 12],
+  'lodz': [51.7592, 19.4560, 12],
+  'szczecin': [53.4285, 14.5528, 12],
+  'lublin': [51.2465, 22.5684, 12],
+  'bydgoszcz': [53.1235, 18.0084, 12],
+  'torun': [53.0138, 18.5984, 13],
+  'rzeszow': [50.0412, 21.9991, 13],
+  'kielce': [50.8661, 20.6286, 13],
+  'elblag': [54.1561, 19.4088, 13],
+  'tczew': [54.0924, 18.7779, 13],
+  'starogard gdanski': [53.9635, 18.5256, 13],
+  'pruszcz gdanski': [54.2624, 18.6363, 13],
+  'rumia': [54.5707, 18.3879, 13],
+  'sochaczew': [52.22934, 20.23836, 13],
+  'plock': [52.5463, 19.7065, 13],
+  'siedlce': [52.1676, 22.2902, 13]
+};
+
+// Demo dataset — clearly marked synthetic test entries across Gdańsk districts
+function createDemoLeads() {
+  return [
+    { id:'d1', name:'[DEMO] BaltiLab Pracownia Protetyczna', address:'al. Grunwaldzka 140, Gdańsk', phone:'58 300 00 01', website:'https://example.com', hours:'pon.-pt. 07:00-14:00', rating:4.9, reviews:38, lat:54.3775, lng:18.6095, source:'DEMO' },
+    { id:'d2', name:'[DEMO] DigitalDent CAD/CAM Wrzeszcz', address:'ul. Partyzantów 40, Gdańsk', phone:'58 300 00 02', website:'https://example.com', hours:'pon.-pt. 08:00-20:00', rating:4.8, reviews:245, lat:54.3792, lng:18.6042, source:'DEMO' },
+    { id:'d3', name:'[DEMO] Klinika Implantologii Garnizon', address:'ul. Słonimskiego 5, Gdańsk', phone:'58 300 00 03', website:'https://example.com', hours:'pon.-pt. 09:00-19:00', rating:4.7, reviews:312, lat:54.3845, lng:18.5985, source:'DEMO' },
+    { id:'d4', name:'[DEMO] CeramTech Lab (brak godz.)', address:'ul. Abrahama 12, Gdańsk', phone:'600 000 004', website:'', hours:'', rating:5.0, reviews:14, lat:54.4071, lng:18.5678, source:'DEMO' },
+    { id:'d5', name:'[DEMO] Oliwa Dental Studio 3D', address:'al. Grunwaldzka 472, Gdańsk', phone:'58 300 00 05', website:'https://example.com', hours:'pon.-czw. 08:00-20:00; pt. 08:00-16:00', rating:4.6, reviews:198, lat:54.4036, lng:18.5705, source:'DEMO' },
+    { id:'d6', name:'[DEMO] Protetyka Przymorze Lab', address:'ul. Kołobrzeska 18, Gdańsk', phone:'600 000 006', website:'', hours:'pon.-czw. 08:00-16:00; pt. nieczynne', rating:4.8, reviews:22, lat:54.4079, lng:18.5920, source:'DEMO' },
+    { id:'d7', name:'[DEMO] Duże Centrum Stomatologii Zaspa', address:'ul. Startowa 10, Gdańsk', phone:'58 300 00 07', website:'https://example.com', hours:'pon.-pt. 08:00-20:00', rating:4.7, reviews:540, lat:54.3910, lng:18.6001, source:'DEMO' },
+    { id:'d8', name:'[DEMO] Gabinet Uśmiech Zaspa', address:'ul. Burzyńskiego 9, Gdańsk', phone:'58 300 00 08', website:'', hours:'pon.-pt. 09:00-18:00', rating:4.4, reviews:45, lat:54.3945, lng:18.5948, source:'DEMO' },
+    { id:'d9', name:'[DEMO] Stare Miasto Implanty', address:'ul. Szeroka 35, Gdańsk', phone:'58 300 00 09', website:'https://example.com', hours:'pon.-pt. 08:00-19:00', rating:4.8, reviews:210, lat:54.3518, lng:18.6512, source:'DEMO' },
+    { id:'d10', name:'[DEMO] Laboratorium Protetyczne Motława', address:'ul. Szopy 3, Gdańsk', phone:'58 300 00 10', website:'', hours:'pon.-pt. 10:00-16:00', rating:4.9, reviews:19, lat:54.3455, lng:18.6600, source:'DEMO' },
+    { id:'d11', name:'[DEMO] Dolne Miasto Orto Clinic', address:'ul. Toruńska 20, Gdańsk', phone:'58 300 00 11', website:'https://example.com', hours:'pon.-pt. 09:00-19:00', rating:4.7, reviews:118, lat:54.3438, lng:18.6524, source:'DEMO' },
+    { id:'d12', name:'[DEMO] Chełm Dental & Protetyka', address:'ul. Cieszyńskiego 40, Gdańsk', phone:'58 300 00 12', website:'https://example.com', hours:'pon.-pt. 09:00-20:00', rating:4.6, reviews:164, lat:54.3358, lng:18.6185, source:'DEMO' },
+    { id:'d13', name:'[DEMO] Siedlce Naprawa Protez', address:'ul. Malczewskiego 70, Gdańsk', phone:'600 000 013', website:'', hours:'pon.-pt. 08:00-18:00', rating:4.5, reviews:31, lat:54.3471, lng:18.6228, source:'DEMO' },
+    { id:'d14', name:'[DEMO] PortDent Klinika', address:'ul. Wolności 30, Gdańsk', phone:'58 300 00 14', website:'https://example.com', hours:'pon.-pt. 08:00-18:00', rating:4.7, reviews:310, lat:54.4050, lng:18.6632, source:'DEMO' },
+    { id:'d15', name:'[DEMO] Demo-Hurt Zaopatrzenie Stomatologiczne', address:'ul. Kartuska 50, Gdańsk', phone:'58 300 00 15', website:'', hours:'pon.-pt. 08:00-16:00', rating:4.2, reviews:12, lat:54.3479, lng:18.6152, source:'DEMO' },
+    { id:'d16', name:'[DEMO] Hurtownia Dental Depot', address:'al. Grunwaldzka 200, Gdańsk', phone:'58 300 00 16', website:'', hours:'pon.-pt. 08:00-16:00', rating:4.0, reviews:8, lat:54.3820, lng:18.6010, source:'DEMO' },
+    { id:'d17', name:'[DEMO] Studio Smile Exocad', address:'ul. Dragana 18, Gdańsk', phone:'600 000 017', website:'https://example.com', hours:'pon.-pt. 09:00-19:00', rating:4.9, reviews:120, lat:54.3372, lng:18.6150, source:'DEMO' },
+    { id:'d18', name:'[DEMO] AuraDent Przykładowy (w CRM)', address:'ul. Wejhera 18, Gdańsk', phone:'600 000 018', website:'', hours:'pon.-pt. 09:00-19:00', rating:4.6, reviews:60, lat:54.4150, lng:18.5870, source:'DEMO' }
+  ];
+}
+function createDemoParkings() {
+  return [
+    { id:'p1', name:'[DEMO] Parking Galeria Wrzeszcz', lat:54.3812, lng:18.6048 },
+    { id:'p2', name:'[DEMO] Parking Oliwa Biznes', lat:54.4046, lng:18.5698 },
+    { id:'p3', name:'[DEMO] Parking Dolne Miasto', lat:54.3446, lng:18.6562 }
+  ];
+}
+function createDemoCrm() {
+  return [
+    { day:'2026-10-16', name:'[DEMO] AuraDent Przykładowy', nip:'', email:'', phone:'', address:'Wejhera 18, Gdańsk', note:'Urlop — wrócić po weekendzie', ownerNote:'', status:'Powrót', isNew:false },
+    { day:'2026-11-25', name:'[DEMO] SmileLab Przykład', nip:'', email:'demo@example.com', phone:'', address:'Szymanowskiego 2, Gdańsk', note:'Gorący lead — oferta Aidite i farbki Biomic', ownerNote:'Wysłać cennik krążków', status:'Gorący / Zamknięty', isNew:false },
+    { day:'2026-09-04', name:'[DEMO] NordClinic Przykład', nip:'', email:'', phone:'', address:'Kościuszki 2, Gdańsk', note:'Zostawiłem katalog', ownerNote:'', status:'Katalog', isNew:false }
+  ];
+}
+
+// =========================================================================
+// STATE
+// =========================================================================
+let state = {
+  demoActive: true,
+  leads: createDemoLeads(),
+  parkings: createDemoParkings(),
+  crm: createDemoCrm(),
+  visits: {},       // leadId -> { outcome, products, note, ownerNote, phone, email, nip, date }
+  blacklist: [...DEFAULT_BLACKLIST],
+  googleApiKey: '',
+  googleQueries: [...DEFAULT_GOOGLE_QUERIES],
+  listMode: 'new',
+  textFilter: '',
+  hideBlacklist: true,
+  minReviews: 0,
+  minRating: 0,
+  spatialMode: 'bbox',
+  linePoints: [],   // [[lat,lng],[lat,lng]]
+  lineSide: 'north',
+  polygonPts: [],
+  polygonClosed: false,
+  corridorLine: [],
+  corridorKm: 5,
+  pinCenter: null,
+  pinRadiusKm: 1.5,
+  routes: [],       // [{ dayIdx, dayName, startTime, clusters: [...] }]
+  daySettings: [
+    { dayName: 'Czw', startTime: '09:00' },
+    { dayName: 'Pt',  startTime: '09:00' },
+    { dayName: 'Pon', startTime: '09:00' },
+    { dayName: 'Wt',  startTime: '09:00' },
+    { dayName: 'Śr',  startTime: '09:00' }
+  ],
+  logs: []
+};
+
+function loadSavedState() {
+  const raw = safeGet(STORAGE_KEY);
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw);
+    Object.assign(state, saved);
+    if (!Array.isArray(state.blacklist) || !state.blacklist.length) state.blacklist = [...DEFAULT_BLACKLIST];
+    if (!Array.isArray(state.googleQueries) || !state.googleQueries.length) state.googleQueries = [...DEFAULT_GOOGLE_QUERIES];
+    if (!Array.isArray(state.daySettings) || state.daySettings.length < 5) {
+      state.daySettings = [
+        { dayName: 'Czw', startTime: '09:00' },
+        { dayName: 'Pt',  startTime: '09:00' },
+        { dayName: 'Pon', startTime: '09:00' },
+        { dayName: 'Wt',  startTime: '09:00' },
+        { dayName: 'Śr',  startTime: '09:00' }
+      ];
+    }
+  } catch (e) {}
+}
+function persistState() {
+  safeSet(STORAGE_KEY, JSON.stringify({
+    demoActive: state.demoActive,
+    leads: state.leads,
+    parkings: state.parkings,
+    crm: state.crm,
+    visits: state.visits,
+    blacklist: state.blacklist,
+    googleApiKey: state.googleApiKey,
+    googleQueries: state.googleQueries,
+    daySettings: state.daySettings
+  }));
+}
+
+// =========================================================================
+// UTILITIES: ESCAPE, NORMALIZE, FUZZY DEDUPE, GEO
+// =========================================================================
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function stripAccents(s) {
+  s = String(s || '').normalize('NFC');
+  return s.toLowerCase()
+    .replace(/ą/g,'a').replace(/ć/g,'c').replace(/ę/g,'e').replace(/ł/g,'l')
+    .replace(/ń/g,'n').replace(/ó/g,'o').replace(/ś/g,'s').replace(/[źż]/g,'z');
+}
+function normName(s) {
+  const stop = new Set(['pracownia','protetyczna','protetyki','laboratorium','stomatologia','stomatologiczna','stomatologiczne','klinika','gabinet','centrum','sp','z','oo','sc','ul','al','pl','os','dent','dental','clinic','studio','demo']);
+  return stripAccents(s)
+    .replace(/[^a-z0-9\s]/g,' ')
+    .split(/\s+/)
+    .filter(w => w && !stop.has(w))
+    .join('');
+}
+function normTokens(s) {
+  return new Set(stripAccents(s).replace(/[^a-z0-9\s]/g,' ').split(/\s+/).filter(w => w.length >= 2));
+}
+function extractCity(addr) {
+  if (!addr) return '';
+  const parts = String(addr).split(',').map(x => x.trim()).filter(Boolean);
+  if (parts.length < 2) return '';
+  return stripAccents(parts[parts.length - 1]).replace(/[^a-z\s]/g,'').trim();
+}
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const v0 = new Array(b.length + 1);
+  const v1 = new Array(b.length + 1);
+  for (let i = 0; i <= b.length; i++) v0[i] = i;
+  for (let i = 0; i < a.length; i++) {
+    v1[0] = i + 1;
+    for (let j = 0; j < b.length; j++) {
+      const cost = a[i] === b[j] ? 0 : 1;
+      v1[j + 1] = Math.min(v1[j] + 1, v0[j + 1] + 1, v0[j] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) v0[j] = v1[j];
+  }
+  return v0[b.length];
+}
+function isFuzzySameEntity(aName, aAddr, bName, bAddr) {
+  const na = normName(aName), nb = normName(bName);
+  if (!na || !nb) return false;
+  const ca = extractCity(aAddr), cb = extractCity(bAddr);
+  if (ca && cb && ca !== cb) return false; // different cities (e.g. Prodent Kartuzy vs Gdańsk)
+  if (na === nb) return true;
+  if ((na.length >= 5 && nb.includes(na)) || (nb.length >= 5 && na.includes(nb))) {
+    // check same street or missing city
+    const sa = stripAccents(aAddr).split(',')[0].replace(/\d+/g,'').trim();
+    const sb = stripAccents(bAddr).split(',')[0].replace(/\d+/g,'').trim();
+    if (!sa || !sb || sa === sb || na.length >= 7) return true;
+  }
+  const dist = levenshtein(na, nb);
+  const maxL = Math.max(na.length, nb.length);
+  if (maxL >= 6 && dist / maxL <= 0.22) return true;
+  const ta = normTokens(aName), tb = normTokens(bName);
+  if (ta.size && tb.size) {
+    let inter = 0;
+    ta.forEach(t => { if (tb.has(t)) inter++; });
+    if (inter / Math.min(ta.size, tb.size) >= 0.85 && maxL >= 6) return true;
+  }
+  return false;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+function pointToSegmentKm(lat, lng, lat1, lng1, lat2, lng2) {
+  const kx = 111.32 * Math.cos(lat * Math.PI / 180);
+  const ky = 111.32;
+  const px = (lng - lng1) * kx, py = (lat - lat1) * ky;
+  const dx = (lng2 - lng1) * kx, dy = (lat2 - lat1) * ky;
+  const len2 = dx*dx + dy*dy;
+  let t = len2 === 0 ? 0 : Math.max(0, Math.min(1, (px*dx + py*dy)/len2));
+  const cx = t*dx, cy = t*dy;
+  return Math.hypot(px - cx, py - cy);
+}
+function pointInPolygon(lat, lng, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    const intersect = ((yi > lng) !== (yj > lng)) && (lat < (xj - xi) * (lng - yi) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+// =========================================================================
+// LOGGING
+// =========================================================================
+function addLog(msg, level = 'info') {
+  const ts = new Date().toLocaleTimeString('pl-PL', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+  state.logs.unshift({ ts, msg, level });
+  if (state.logs.length > 60) state.logs.pop();
+  renderLogs();
+}
+function renderLogs() {
+  const box = document.getElementById('searchLogBox');
+  const cnt = document.getElementById('logCount');
+  if (cnt) cnt.textContent = state.logs.length;
+  if (!box) return;
+  if (!state.logs.length) {
+    box.innerHTML = '<div class="text-slate-400">Brak wpisów.</div>';
+    return;
+  }
+  box.innerHTML = state.logs.map(l => {
+    const cls = l.level === 'err' ? 'text-red-700' : (l.level === 'ok' ? 'text-emerald-700' : 'text-slate-700');
+    return `<div class="${cls}"><span class="text-slate-400">[${l.ts}]</span> ${esc(l.msg)}</div>`;
+  }).join('');
+}
+function clearLog() { state.logs = []; renderLogs(); }
+function copyLeadAddr(id) { const l = state.leads.find(x => x.id === id); if (l) navigator.clipboard?.writeText(l.address || l.name).then(() => addLog('Skopiowano adres: ' + (l.address || l.name), 'ok')).catch(() => {}); }
+function copyLog() {
+  const txt = state.logs.map(l => `[${l.ts}] ${l.msg}`).join('\n');
+  navigator.clipboard?.writeText(txt).then(() => addLog('Log skopiowany do schowka.', 'ok')).catch(() => {});
+}
+function downloadSelfHtml() {
+  const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'DentalScout_PL.html';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+// =========================================================================
+// CLASSIFICATION, BLACKLIST, SCORING, CRM MATCH
+// =========================================================================
+function classifyCrmStatus(note, ownerNote) {
+  const txt = stripAccents((note || '') + ' ' + (ownerNote || ''));
+  if (/zamkniety|kupic|zainteresow|cennik|ofert|asiga|aidite|biomic|exocad|medit|itero|skaner|frezark|unit|umowieni|bloczk/.test(txt)) return 'Gorący / Zamknięty';
+  if (/wyslana|wyslac|zadzwonic|odezw|telefon/.test(txt)) return 'Ciepły / Follow-up';
+  if (/urlop|nie zastalem|nikogo|zamkniete|zajeci|wrocic|zajechac|brak czasu|przy pacjencie|nie bylo/.test(txt)) return 'Powrót';
+  if (/katalog|wizytowk/.test(txt)) return 'Katalog';
+  if (/niezainteresowan|wszystko maja|nie nasz target|do zapomnienia|nie chcieli rozmawiac|nie zawracac glowy/.test(txt)) return 'Odrzucony';
+  return 'Pozostałe';
+}
+
+function isBlacklisted(lead) {
+  const txt = stripAccents((lead.name || '') + ' ' + (lead.website || '') + ' ' + (lead.rawTags || ''));
+  return state.blacklist.some(w => {
+    const nw = stripAccents(w.trim());
+    return nw && txt.includes(nw);
+  });
+}
+
+function isBloodLab(name, tags) {
+  const txt = stripAccents((name || '') + ' ' + (tags || ''));
+  return BLOOD_LAB_WORDS.some(w => txt.includes(stripAccents(w)));
+}
+
+function classifyLead(lead) {
+  const txt = stripAccents((lead.name || '') + ' ' + (lead.rawTags || '') + ' ' + (lead.website || ''));
+  const isLab = /pracowni|laboratori|\blab\b|protet|naprawa protez|ceramic|technika dent|dental_technician/.test(txt);
+  const isCad = /cad|cam|3d|3shape|exocad|frez|cyfrow|skaner|print|druk|itero|medit/.test(txt);
+  const isBigClinic = /centrum|implant|chirurg|klinika/.test(txt) || (lead.reviews || 0) >= 150;
+  let type = 'Klinika B';
+  let score = 20;
+  if (isLab) { type = 'LAB'; score += 45; }
+  else if (isCad) { type = 'CAD/CAM'; score += 35; }
+  else if (isBigClinic) { type = 'Klinika A'; score += 22; }
+  if (isCad && isLab) score += 15;
+  if (lead.phone) score += 6;
+  if (lead.website) score += 5;
+  if (lead.hours) score += 4;
+  if ((lead.reviews || 0) >= 300) score += 12;
+  else if ((lead.reviews || 0) >= 100) score += 8;
+  else if ((lead.reviews || 0) >= 30) score += 4;
+  return { type, score: Math.min(100, score) };
+}
+
+function matchCrm(lead) {
+  for (const c of state.crm) {
+    if (isFuzzySameEntity(lead.name, lead.address, c.name, c.address)) return c;
+  }
+  return null;
+}
+
+// =========================================================================
+// OPENING HOURS PARSER (Polish + OSM)
+// =========================================================================
+const DAY_MAP_OSM = { mo:'Pon', tu:'Wt', we:'Śr', th:'Czw', fr:'Pt', sa:'Sob', su:'Nd' };
+const DAY_ORDER = ['Pon','Wt','Śr','Czw','Pt','Sob','Nd'];
+const DAY_MAP_PL = [
+  ['poniedzialek','Pon'],['pon','Pon'],['pn','Pon'],
+  ['wtorek','Wt'],['wt','Wt'],
+  ['sroda','Śr'],['sr','Śr'],
+  ['czwartek','Czw'],['czw','Czw'],['cz','Czw'],
+  ['piatek','Pt'],['pt','Pt'],
+  ['sobota','Sob'],['sob','Sob'],['sb','Sob'],
+  ['niedziela','Nd'],['nd','Nd']
+];
+function plDayNorm(tok) {
+  const t = stripAccents(tok).replace(/\./g,'').trim();
+  for (const [k, v] of DAY_MAP_PL) { if (t === k) return v; }
+  if (DAY_MAP_OSM[t]) return DAY_MAP_OSM[t];
+  return null;
+}
+function timeToMin(hhmm) {
+  const m = String(hhmm).match(/^(\d{1,2}):(\d{2})$/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+function parseHoursForDay(hoursStr, dayName) {
+  if (!hoursStr || !String(hoursStr).trim()) return { status:'unknown', open:null, close:null };
+  const s = stripAccents(hoursStr).replace(/–|—/g,'-').trim();
+  if (/24\/7/.test(s)) return { status:'open', open:0, close:1440 };
+  const segments = s.split(/[;,]/).map(x => x.trim()).filter(Boolean);
+  let foundClosed = false;
+  let result = null;
+  for (const seg of segments) {
+    // Check e.g. "pt. nieczynne" / "fr off"
+    const mDays = seg.match(/^([a-z\.]+)(?:\s*-\s*([a-z\.]+))?\s+(.+)$/i);
+    if (mDays) {
+      const d1 = plDayNorm(mDays[1]);
+      const d2 = mDays[2] ? plDayNorm(mDays[2]) : d1;
+      const rest = mDays[3].trim();
+      if (d1) {
+        const i1 = DAY_ORDER.indexOf(d1), i2 = DAY_ORDER.indexOf(d2);
+        const target = DAY_ORDER.indexOf(dayName);
+        const matches = i1 <= i2 ? (target >= i1 && target <= i2) : (target >= i1 || target <= i2);
+        if (matches) {
+          if (/nieczynn|zamkniet|off|closed/.test(rest)) { foundClosed = true; result = { status:'closed', open:null, close:null }; continue; }
+          const mt = rest.match(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/);
+          if (mt) result = { status:'open', open:timeToMin(mt[1]), close:timeToMin(mt[2]) };
+        }
+        continue;
+      }
+    }
+    // Simple range without day prefix
+    const mt = seg.match(/^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$/);
+    if (mt && !result && !foundClosed) {
+      result = { status:'open', open:timeToMin(mt[1]), close:timeToMin(mt[2]) };
+    }
+  }
+  return result || { status:'unknown', open:null, close:null };
+}
+function minToHHMM(m) {
+  const hh = Math.floor(m / 60) % 24;
+  const mm = Math.round(m % 60);
+  return String(hh).padStart(2,'0') + ':' + String(mm).padStart(2,'0');
+}
+
+// =========================================================================
+// SPATIAL FILTER TEST
+// =========================================================================
+function passesSpatial(lead) {
+  const { lat, lng } = lead;
+  if (state.spatialMode === 'line' && state.linePoints.length === 2 && state.lineSide !== 'all') {
+    const [a, b] = state.linePoints;
+    // Order line West->East so cross > 0 is North
+    let p1 = a, p2 = b;
+    if (p1[1] > p2[1]) { p1 = b; p2 = a; }
+    const cross = (p2[1] - p1[1]) * (lat - p1[0]) - (p2[0] - p1[0]) * (lng - p1[1]);
+    if (state.lineSide === 'north') return cross >= 0;
+    if (state.lineSide === 'south') return cross <= 0;
+    // For East/West order South->North
+    let q1 = a, q2 = b;
+    if (q1[0] > q2[0]) { q1 = b; q2 = a; }
+    const crossSN = (q2[0] - q1[0]) * (lng - q1[1]) - (q2[1] - q1[1]) * (lat - q1[0]);
+    if (state.lineSide === 'east') return crossSN >= 0;
+    if (state.lineSide === 'west') return crossSN <= 0;
+  }
+  if (state.spatialMode === 'polygon' && state.polygonClosed && state.polygonPts.length >= 3) {
+    return pointInPolygon(lat, lng, state.polygonPts);
+  }
+  if (state.spatialMode === 'corridor' && state.corridorLine.length >= 2) {
+    let minD = Infinity;
+    for (let i = 0; i < state.corridorLine.length - 1; i++) {
+      const d = pointToSegmentKm(lat, lng, state.corridorLine[i][0], state.corridorLine[i][1], state.corridorLine[i+1][0], state.corridorLine[i+1][1]);
+      if (d < minD) minD = d;
+    }
+    return minD <= state.corridorKm;
+  }
+  if (state.spatialMode === 'pin' && state.pinCenter) {
+    return haversineKm(lat, lng, state.pinCenter[0], state.pinCenter[1]) <= state.pinRadiusKm;
+  }
+  return true;
+}
+
+// =========================================================================
+// FILTER PIPELINE
+// =========================================================================
+function getFilteredLeadsWithStats() {
+  const checkedTypes = new Set(Array.from(document.querySelectorAll('.type-filter:checked')).map(el => el.value));
+  const txt = stripAccents(state.textFilter.trim());
+  const stats = { crm:0, blacklist:0, spatial:0, reviews:0, rating:0, type:0, text:0, mode:0 };
+  const out = [];
+
+  for (const lead of state.leads) {
+    const cls = classifyLead(lead);
+    const crmMatch = matchCrm(lead);
+    const visit = state.visits[lead.id];
+    const bl = isBlacklisted(lead);
+
+    if (state.hideBlacklist && bl) { stats.blacklist++; continue; }
+    if (!passesSpatial(lead)) { stats.spatial++; continue; }
+    if (!checkedTypes.has(cls.type)) { stats.type++; continue; }
+    if ((lead.reviews || 0) < state.minReviews) { stats.reviews++; continue; }
+    if (state.minRating > 0 && (lead.rating || 0) < state.minRating) { stats.rating++; continue; }
+    if (txt) {
+      const hay = stripAccents((lead.name||'') + ' ' + (lead.address||'') + ' ' + (lead.rawTags||''));
+      if (!hay.includes(txt)) { stats.text++; continue; }
+    }
+    // List mode
+    if (state.listMode === 'new') {
+      if (crmMatch && !visit) { stats.crm++; continue; }
+    } else if (state.listMode === 'return') {
+      if (!(crmMatch && crmMatch.status === 'Powrót') && !(visit && /Nie zastałem|Urlop/.test(visit.outcome))) { stats.mode++; continue; }
+    } else if (state.listMode === 'hot') {
+      const isHotCrm = crmMatch && /Gorący|Ciepły/.test(crmMatch.status);
+      const isHotVisit = visit && /Gorący|Wysłać|zamknięty/.test(visit.outcome);
+      if (!isHotCrm && !isHotVisit) { stats.mode++; continue; }
+    }
+    out.push({ ...lead, _type: cls.type, _score: cls.score, _crm: crmMatch, _visit: visit, _blacklisted: bl });
+  }
+  out.sort((a, b) => b._score - a._score || (b.reviews||0) - (a.reviews||0));
+  return { items: out, stats };
+}
+
+// =========================================================================
+// MAP INIT & DRAWING
+// =========================================================================
+let map = null, markersLayer = null, shapeLayer = null, routeLayer = null, parkingLayer = null;
+let drawMode = null; // null | 'line' | 'polygon' | 'pin'
+
+function initMap() {
+  if (typeof L === 'undefined') {
+    document.getElementById('map').innerHTML = '<div class="p-6 text-sm text-red-700 bg-red-50">Nie udało się załadować biblioteki mapy (Leaflet CDN). Sprawdź połączenie z internetem lub otwórz plik poza trybem offline.</div>';
+    addLog('Błąd ładowania Leaflet CDN — mapa niedostępna.', 'err');
+    return;
+  }
+  map = L.map('map').setView([54.375, 18.615], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap', maxZoom: 19
+  }).addTo(map);
+  markersLayer = L.layerGroup().addTo(map);
+  shapeLayer = L.layerGroup().addTo(map);
+  routeLayer = L.layerGroup().addTo(map);
+  parkingLayer = L.layerGroup().addTo(map);
+
+  map.on('zoomend moveend', updateZoomBadge);
+  map.on('click', onMapClick);
+  updateZoomBadge();
+}
+function updateZoomBadge() {
+  if (!map) return;
+  const z = map.getZoom();
+  const b = map.getBounds();
+  const diag = haversineKm(b.getSouthWest().lat, b.getSouthWest().lng, b.getNorthEast().lat, b.getNorthEast().lng);
+  const el = document.getElementById('zoomBadge');
+  if (!el) return;
+  el.textContent = `Zoom: ${z} (${diag.toFixed(0)} km)`;
+  el.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded ' + (z < 11 || diag > 35 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800');
+}
+function onMapClick(e) {
+  if (!drawMode) return;
+  const pt = [e.latlng.lat, e.latlng.lng];
+  if (drawMode === 'line') {
+    state.linePoints.push(pt);
+    if (state.linePoints.length >= 2) {
+      drawMode = null;
+      setDrawHint('');
+      state.linePoints = state.linePoints.slice(0, 2);
+      addLog('Ustawiono linię graniczną.', 'ok');
+    } else {
+      setDrawHint('Kliknij drugi punkt linii granicznej.');
+    }
+    drawSpatialShape();
+    refreshAll();
+  } else if (drawMode === 'polygon') {
+    state.polygonPts.push(pt);
+    state.polygonClosed = false;
+    drawSpatialShape();
+  } else if (drawMode === 'pin') {
+    state.pinCenter = pt;
+    drawMode = null;
+    setDrawHint('');
+    drawSpatialShape();
+    refreshAll();
+  }
+}
+function setDrawHint(txt) {
+  const ov = document.getElementById('drawHintOverlay');
+  const sh = document.getElementById('spatialHint');
+  if (sh) sh.textContent = txt;
+  if (!ov) return;
+  if (txt) { ov.textContent = txt; ov.classList.remove('hidden'); }
+  else { ov.classList.add('hidden'); }
+}
+
+function drawSpatialShape() {
+  if (!shapeLayer) return;
+  shapeLayer.clearLayers();
+  if (state.spatialMode === 'line' && state.linePoints.length > 0) {
+    state.linePoints.forEach(p => L.circleMarker(p, { radius:6, color:'#7c3aed', fillColor:'#7c3aed', fillOpacity:1 }).addTo(shapeLayer));
+    if (state.linePoints.length === 2) {
+      L.polyline(state.linePoints, { color:'#7c3aed', weight:3, dashArray:'8 6' }).addTo(shapeLayer);
+    }
+  }
+  if (state.spatialMode === 'polygon' && state.polygonPts.length > 0) {
+    if (state.polygonClosed && state.polygonPts.length >= 3) {
+      L.polygon(state.polygonPts, { color:'#0f766e', weight:2, fillOpacity:0.12 }).addTo(shapeLayer);
+    } else {
+      L.polyline(state.polygonPts, { color:'#0f766e', weight:2, dashArray:'5 5' }).addTo(shapeLayer);
+    }
+  }
+  if (state.spatialMode === 'corridor' && state.corridorLine.length >= 2) {
+    L.polyline(state.corridorLine, { color:'#0284c7', weight:4, opacity:0.8 }).addTo(shapeLayer);
+  }
+  if (state.spatialMode === 'pin' && state.pinCenter) {
+    L.circleMarker(state.pinCenter, { radius:7, color:'#0284c7', fillColor:'#0284c7', fillOpacity:1 }).addTo(shapeLayer);
+    L.circle(state.pinCenter, { radius: state.pinRadiusKm * 1000, color:'#0284c7', weight:2, fillOpacity:0.1 }).addTo(shapeLayer);
+  }
+}
+
+function renderMarkers(items) {
+  if (!markersLayer || !parkingLayer) return;
+  markersLayer.clearLayers();
+  parkingLayer.clearLayers();
+  for (const p of state.parkings) {
+    const icon = L.divIcon({ className:'', html:`<div class="pin-parking">P</div>`, iconSize:[24,24], iconAnchor:[12,12] });
+    L.marker([p.lat, p.lng], { icon }).bindPopup(`<strong>${esc(p.name)}</strong><br/>Parking „Park & Walk”`).addTo(parkingLayer);
+  }
+  for (const item of items) {
+    const bg = item._visit ? '#059669' : (item._type === 'LAB' ? '#7c3aed' : item._type === 'CAD/CAM' ? '#0284c7' : item._type === 'Klinika A' ? '#0f766e' : '#64748b');
+    const lbl = item._type === 'LAB' ? 'L' : item._type === 'CAD/CAM' ? 'C' : item._type === 'Klinika A' ? 'A' : 'B';
+    const icon = L.divIcon({ className:'', html:`<div class="custom-pin" style="background:${bg};width:26px;height:26px;">${lbl}</div>`, iconSize:[26,26], iconAnchor:[13,13] });
+    const m = L.marker([item.lat, item.lng], { icon });
+    m.bindPopup(`
+      <div class="space-y-1">
+        <div class="font-bold text-slate-900">${esc(item.name)}</div>
+        <div class="text-[11px] text-slate-600">${esc(item.address || 'Brak adresu')}</div>
+        <div class="text-[11px]">Typ: <b>${esc(item._type)}</b> · Score: <b>${item._score}</b></div>
+        ${item.phone ? `<div class="text-[11px]">Tel: <a class="text-teal-700 font-semibold" href="tel:${esc(item.phone)}">${esc(item.phone)}</a></div>` : ''}
+        <button onclick="openClientCard('${esc(item.id)}')" class="mt-1 w-full py-1 px-2 rounded bg-teal-700 text-white text-[11px] font-semibold">Otwórz kartę wizyty</button>
+      </div>
+    `);
+    m.addTo(markersLayer);
+  }
+}
+
+// =========================================================================
+// GEOCODING (Offline + Photon + Nominatim fallback)
+// =========================================================================
+async function geocodePlace(q) {
+  const norm = stripAccents(q).replace(/[^a-z0-9\s]/g,' ').trim();
+  if (POLISH_CITIES[norm]) {
+    const [lat, lng, zoom] = POLISH_CITIES[norm];
+    addLog(`Znaleziono w słowniku offline: ${q} (${lat.toFixed(4)}, ${lng.toFixed(4)})`, 'ok');
+    return { lat, lng, zoom, label: q };
+  }
+  // 1. Photon API (CORS-friendly)
+  try {
+    const url = 'https://photon.komoot.io/api/?q=' + encodeURIComponent(q + ', Polska') + '&limit=1';
+    addLog(`Photon GET: ${q}...`);
+    const resp = await fetchWithTimeout(url, { method:'GET' }, 10000);
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.features && data.features.length) {
+        const [lng, lat] = data.features[0].geometry.coordinates;
+        addLog(`Photon OK: ${data.features[0].properties.name || q}`, 'ok');
+        return { lat, lng, zoom: 13, label: data.features[0].properties.name || q };
+      }
+    } else {
+      addLog(`Photon HTTP ${resp.status}`, 'err');
+    }
+  } catch (e) {
+    addLog(`Photon błąd sieci/CORS: ${e.message}`, 'err');
+  }
+  // 2. Nominatim fallback
+  try {
+    const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=pl&q=' + encodeURIComponent(q);
+    addLog(`Nominatim GET: ${q}...`);
+    const resp = await fetchWithTimeout(url, { method:'GET', headers:{ 'Accept':'application/json' } }, 10000);
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && data.length) {
+        addLog(`Nominatim OK: ${data[0].display_name.slice(0,40)}`, 'ok');
+        return { lat: Number(data[0].lat), lng: Number(data[0].lon), zoom: 13, label: data[0].display_name };
+      }
+    } else {
+      addLog(`Nominatim HTTP ${resp.status}`, 'err');
+    }
+  } catch (e) {
+    addLog(`Nominatim błąd sieci/CORS: ${e.message}`, 'err');
+  }
+  return null;
+}
+
+async function fetchWithTimeout(url, opts, ms) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try { return await fetch(url, { ...opts, signal: ctrl.signal }); }
+  finally { clearTimeout(t); }
+}
+
+async function jumpToCity() {
+  const q = document.getElementById('cityQueryInput').value.trim();
+  if (!q) return;
+  const st = document.getElementById('cityStatus');
+  st.textContent = 'Szukam lokalizacji...';
+  const res = await geocodePlace(q);
+  if (res && map) {
+    map.setView([res.lat, res.lng], res.zoom || 13);
+    st.textContent = `Przeniesiono do: ${res.label}`;
+  } else {
+    st.textContent = 'Nie udało się wyszukać (zobacz Log wyszukiwania). Użyj przycisków miast powyżej.';
+  }
+}
+function quickCity(name) {
+  document.getElementById('cityQueryInput').value = name;
+  jumpToCity();
+}
+function zoomToSearchable() {
+  if (!map) return;
+  if (map.getZoom() < 12) map.setZoom(12);
+  addLog('Przybliżono mapę do poziomu wyszukiwania (zoom 12).', 'ok');
+}
+
+// =========================================================================
+// LIVE SEARCH: OSM OVERPASS + GOOGLE PLACES API (NEW)
+// =========================================================================
+async function runLiveSearch() {
+  if (!map) return;
+  const source = document.querySelector('input[name="searchSource"]:checked')?.value || 'osm';
+  const statusEl = document.getElementById('liveSearchStatus');
+  const btn = document.getElementById('liveSearchBtn');
+  const bounds = map.getBounds();
+  const diag = haversineKm(bounds.getSouthWest().lat, bounds.getSouthWest().lng, bounds.getNorthEast().lat, bounds.getNorthEast().lng);
+
+  if (map.getZoom() < 11 || diag > 35) {
+    statusEl.innerHTML = `<span class="text-amber-700 font-semibold">Obszar jest zbyt duży (${diag.toFixed(0)} km, zoom ${map.getZoom()}). Kliknij „Przybliż do zakresu”.</span>`;
+    addLog(`Wstrzymano wyszukiwanie: przekątna ${diag.toFixed(1)} km > 35 km.`, 'err');
+    return;
+  }
+
+  btn.disabled = true;
+  statusEl.textContent = 'Pobieranie danych na żywo...';
+  let added = 0;
+
+  try {
+    if (source === 'osm' || source === 'both') {
+      const osmItems = await fetchOverpassDental(bounds);
+      added += mergeLeads(osmItems);
+    }
+    if (source === 'google' || source === 'both') {
+      const gItems = await fetchGooglePlacesNew(bounds);
+      added += mergeLeads(gItems);
+    }
+    persistState();
+    refreshAll();
+    statusEl.innerHTML = `<span class="text-emerald-700 font-semibold">Gotowe! Dodano nowych punktów: ${added} (łącznie w bazie: ${state.leads.length}).</span>`;
+    if (added > 0) switchTab('list');
+  } catch (e) {
+    statusEl.innerHTML = `<span class="text-red-700 font-semibold">Błąd: ${esc(e.message)} (sprawdź „Log wyszukiwania”).</span>`;
+    document.getElementById('logDetails').open = true;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function fetchOverpassDental(bounds) {
+  const s = bounds.getSouth().toFixed(5), w = bounds.getWest().toFixed(5);
+  const n = bounds.getNorth().toFixed(5), e = bounds.getEast().toFixed(5);
+  const bb = `${s},${w},${n},${e}`;
+  const ql = `[out:json][timeout:25];(` +
+    `node["amenity"="dentist"](${bb});way["amenity"="dentist"](${bb});` +
+    `node["healthcare"="dentist"](${bb});way["healthcare"="dentist"](${bb});` +
+    `node["craft"="dental_technician"](${bb});way["craft"="dental_technician"](${bb});` +
+    `node["healthcare"="laboratory"](${bb});way["healthcare"="laboratory"](${bb});` +
+    `node["name"~"protet|dental|stomat|ortod|implant",i](${bb});` +
+    `way["name"~"protet|dental|stomat|ortod|implant",i](${bb});` +
+    `);out center tags;`;
+
+  const endpoints = [
+    { url: 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(ql), method: 'GET' },
+    { url: 'https://overpass.kumi.systems/api/interpreter?data=' + encodeURIComponent(ql), method: 'GET' },
+    { url: 'https://overpass-api.de/api/interpreter', method: 'POST', body: 'data=' + encodeURIComponent(ql) }
+  ];
+
+  let lastErr = 'Nie udało się połączyć z Overpass API.';
+  for (const ep of endpoints) {
+    try {
+      const host = ep.url.split('/')[2];
+      addLog(`Overpass ${ep.method} → ${host}`);
+      const opts = ep.method === 'POST'
+        ? { method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body: ep.body }
+        : { method:'GET' };
+      const resp = await fetchWithTimeout(ep.url, opts, 22000);
+      if (!resp.ok) {
+        lastErr = `Overpass HTTP ${resp.status} (${host})`;
+        addLog(lastErr, 'err');
+        continue;
+      }
+      const data = await resp.json();
+      const elems = data.elements || [];
+      addLog(`Overpass OK (${host}): ${elems.length} surowych obiektów.`, 'ok');
+      const items = [];
+      for (const el of elems) {
+        const t = el.tags || {};
+        const name = t.name || t['name:pl'] || '';
+        if (!name) continue;
+        // Skip blood diagnostic laboratories
+        if (t.healthcare === 'laboratory' && !/protet|dental|stomat|z[eę]b|implant/i.test(name + ' ' + (t.description||''))) continue;
+        if (isBloodLab(name, t.description || '')) continue;
+        const lat = el.lat ?? el.center?.lat;
+        const lng = el.lon ?? el.center?.lon;
+        if (lat == null || lng == null) continue;
+        const addrParts = [
+          [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' '),
+          t['addr:city']
+        ].filter(Boolean);
+        items.push({
+          id: 'osm_' + el.type + '_' + el.id,
+          name,
+          address: addrParts.join(', '),
+          phone: t.phone || t['contact:phone'] || '',
+          website: t.website || t['contact:website'] || '',
+          hours: t.opening_hours || '',
+          rating: 0,
+          reviews: 0,
+          lat: Number(lat),
+          lng: Number(lng),
+          source: 'OSM',
+          rawTags: [t.amenity, t.healthcare, t.craft, t.description].filter(Boolean).join(' ')
+        });
+      }
+      addLog(`Po odfiltrowaniu diag. krwi: ${items.length} obiektów stomat./protet.`, 'ok');
+      return items;
+    } catch (err) {
+      lastErr = `${err.name === 'AbortError' ? 'Timeout' : err.message} (blokada sieci/CORS lub limit API)`;
+      addLog(`Overpass błąd: ${lastErr}`, 'err');
+    }
+  }
+  throw new Error(lastErr + ' — jeśli używasz okna Preview, pobierz plik DentalScout_PL.html i otwórz go w przeglądarce.');
+}
+
+async function fetchGooglePlacesNew(bounds) {
+  const key = (state.googleApiKey || '').trim();
+  if (!key) {
+    openModal('settingsModal');
+    throw new Error('Brak klucza Google Places API — wpisz go w oknie Ustawień.');
+  }
+  const rect = {
+    low:  { latitude: bounds.getSouth(), longitude: bounds.getWest() },
+    high: { latitude: bounds.getNorth(), longitude: bounds.getEast() }
+  };
+  const results = [];
+  for (const q of state.googleQueries) {
+    addLog(`Google Places (New): "${q}"...`);
+    try {
+      const resp = await fetchWithTimeout('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': key,
+          'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.nationalPhoneNumber,places.websiteUri,places.rating,places.userRatingCount,places.regularOpeningHours.weekdayDescriptions,places.types'
+        },
+        body: JSON.stringify({
+          textQuery: q,
+          languageCode: 'pl',
+          maxResultCount: 20,
+          locationRestriction: { rectangle: rect }
+        })
+      }, 15000);
+      if (!resp.ok) {
+        const bodyTxt = await resp.text();
+        addLog(`Google API HTTP ${resp.status}: ${bodyTxt.slice(0,120)}`, 'err');
+        if (resp.status === 403 || resp.status === 400) {
+          throw new Error(`Google Places HTTP ${resp.status}. Sprawdź klucz, włączenie Places API (New) oraz ograniczenie HTTP referrer.`);
+        }
+        continue;
+      }
+      const data = await resp.json();
+      const places = data.places || [];
+      addLog(`Google OK ("${q}"): ${places.length} wyników.`, 'ok');
+      for (const p of places) {
+        const name = p.displayName?.text || '';
+        if (!name || isBloodLab(name, (p.types||[]).join(' '))) continue;
+        const hrs = (p.regularOpeningHours?.weekdayDescriptions || []).join('; ');
+        results.push({
+          id: 'gp_' + p.id,
+          name,
+          address: p.formattedAddress || '',
+          phone: p.nationalPhoneNumber || '',
+          website: p.websiteUri || '',
+          hours: hrs,
+          rating: p.rating || 0,
+          reviews: p.userRatingCount || 0,
+          lat: p.location?.latitude,
+          lng: p.location?.longitude,
+          source: 'Google',
+          rawTags: (p.types || []).join(' ')
+        });
+      }
+    } catch (e) {
+      addLog(`Google API błąd: ${e.message}`, 'err');
+      throw e;
+    }
+  }
+  return results;
+}
+
+async function fetchParkingsOSM() {
+  if (!map) return;
+  const b = map.getBounds();
+  const bb = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
+  const ql = `[out:json][timeout:20];(node["amenity"="parking"](${bb});way["amenity"="parking"]["parking"~"multi-storey|underground|surface"](${bb}););out center 60;`;
+  try {
+    addLog('Pobieram parkingi (Overpass GET)...');
+    const resp = await fetchWithTimeout('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(ql), { method:'GET' }, 18000);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    const list = (data.elements || []).map(el => ({
+      id: 'pk_' + el.id,
+      name: (el.tags && el.tags.name) ? el.tags.name : 'Parking',
+      lat: el.lat ?? el.center?.lat,
+      lng: el.lon ?? el.center?.lon
+    })).filter(p => p.lat != null && p.lng != null);
+    state.parkings = list;
+    persistState();
+    refreshAll();
+    addLog(`Znaleziono parkingów: ${list.length}`, 'ok');
+    document.getElementById('liveSearchStatus').textContent = `Pobrano ${list.length} parkingów w widoku mapy.`;
+  } catch (e) {
+    addLog(`Błąd pobierania parkingów: ${e.message}`, 'err');
+    document.getElementById('liveSearchStatus').textContent = `Nie udało się pobrać parkingów (${e.message}).`;
+  }
+}
+
+function mergeLeads(newItems) {
+  let added = 0;
+  for (const ni of newItems) {
+    if (ni.lat == null || ni.lng == null) continue;
+    const dup = state.leads.find(ex =>
+      ex.id === ni.id ||
+      (haversineKm(ex.lat, ex.lng, ni.lat, ni.lng) < 0.08 && isFuzzySameEntity(ex.name, ex.address, ni.name, ni.address))
+    );
+    if (dup) {
+      if (!dup.phone && ni.phone) dup.phone = ni.phone;
+      if (!dup.website && ni.website) dup.website = ni.website;
+      if (!dup.hours && ni.hours) dup.hours = ni.hours;
+      if ((ni.reviews || 0) > (dup.reviews || 0)) { dup.reviews = ni.reviews; dup.rating = ni.rating; }
+      continue;
+    }
+    state.leads.push(ni);
+    added++;
+  }
+  return added;
+}
+
+// =========================================================================
+// SPATIAL MODES
+// =========================================================================
+function changeSpatialMode(m) {
+  state.spatialMode = m;
+  drawMode = null; setDrawHint('');
+  ['line','polygon','corridor','pin'].forEach(k => {
+    document.getElementById('mode-' + k).classList.toggle('hidden', k !== m);
+  });
+  drawSpatialShape();
+  refreshAll();
+}
+function startDrawLine() { state.linePoints = []; drawMode = 'line'; setDrawHint('Kliknij 1. punkt linii granicznej na mapie.'); }
+function applyJerozolimskiePreset() {
+  state.spatialMode = 'line';
+  document.getElementById('spatialMode').value = 'line';
+  changeSpatialMode('line');
+  state.linePoints = [[52.23599, 21.04101], [52.18076, 20.88610]];
+  state.lineSide = 'north';
+  document.getElementById('lineSide').value = 'north';
+  if (map) map.setView([52.23, 20.99], 12);
+  drawSpatialShape();
+  refreshAll();
+  addLog('Aktywowano preset: oś Al. Jerozolimskich (Warszawa) — strona północna.', 'ok');
+}
+function startDrawPolygon() { state.polygonPts = []; state.polygonClosed = false; drawMode = 'polygon'; setDrawHint('Klikaj narożniki strefy, potem „Zamknij strefę”.'); }
+function finishPolygon() {
+  if (state.polygonPts.length < 3) { setDrawHint('Dodaj min. 3 punkty strefy.'); return; }
+  state.polygonClosed = true; drawMode = null; setDrawHint('');
+  drawSpatialShape(); refreshAll();
+}
+function startPickPin() { drawMode = 'pin'; setDrawHint('Kliknij na mapie punkt centralny („z buta”).'); }
+function useMyGPS() {
+  if (!navigator.geolocation) { addLog('Przeglądarka nie wspiera GPS.', 'err'); return; }
+  navigator.geolocation.getCurrentPosition(pos => {
+    state.pinCenter = [pos.coords.latitude, pos.coords.longitude];
+    if (map) map.setView(state.pinCenter, 14);
+    drawSpatialShape(); refreshAll();
+    addLog('Ustawiono pinezkę z GPS.', 'ok');
+  }, err => addLog('Błąd GPS: ' + err.message, 'err'));
+}
+async function buildCorridor() {
+  const s = document.getElementById('corridorStart').value.trim();
+  const e = document.getElementById('corridorEnd').value.trim();
+  if (!s || !e) return;
+  const g1 = await geocodePlace(s), g2 = await geocodePlace(e);
+  if (!g1 || !g2) { setDrawHint('Nie udało się geokodować startu lub celu.'); return; }
+  state.corridorLine = [[g1.lat, g1.lng], [g2.lat, g2.lng]];
+  if (map) map.fitBounds(L.latLngBounds(state.corridorLine).pad(0.15));
+  drawSpatialShape(); refreshAll();
+}
+function clearSpatialShape() {
+  drawMode = null; state.linePoints = []; state.polygonPts = []; state.polygonClosed = false;
+  state.corridorLine = []; state.pinCenter = null; setDrawHint('');
+  drawSpatialShape(); refreshAll();
+}
+
+// =========================================================================
+// ROUTE GENERATOR (PARK & WALK) + GOOGLE MAPS AUTO-SPLIT
+// =========================================================================
+function renderDayConfigs() {
+  const n = Math.max(1, Math.min(5, Number(document.getElementById('rtDays').value) || 2));
+  const box = document.getElementById('rtDayConfigs');
+  let html = '';
+  for (let i = 0; i < n; i++) {
+    const ds = state.daySettings[i] || { dayName:'Czw', startTime:'09:00' };
+    html += `<div class="flex items-center gap-2 text-[11px]">
+      <span class="w-12 font-semibold text-slate-600">Dzień ${i+1}</span>
+      <select onchange="state.daySettings[${i}].dayName=this.value; persistState();" class="border rounded px-1.5 py-1 bg-white">
+        ${DAYS_PL.map(d => `<option ${d===ds.dayName?'selected':''}>${d}</option>`).join('')}
+      </select>
+      <input type="time" value="${ds.startTime}" onchange="state.daySettings[${i}].startTime=this.value; persistState();" class="border rounded px-1.5 py-1" />
+    </div>`;
+  }
+  box.innerHTML = html;
+}
+document.addEventListener('change', e => { if (e.target && e.target.id === 'rtDays') renderDayConfigs(); });
+
+function clusterPoints(pts, radiusM) {
+  const rKm = radiusM / 1000;
+  const used = new Set();
+  const clusters = [];
+  for (const p of pts) {
+    if (used.has(p.id)) continue;
+    const group = [p]; used.add(p.id);
+    for (const q of pts) {
+      if (used.has(q.id)) continue;
+      if (haversineKm(p.lat, p.lng, q.lat, q.lng) <= rKm) {
+        group.push(q); used.add(q.id);
+      }
+    }
+    const cLat = group.reduce((s, x) => s + x.lat, 0) / group.length;
+    const cLng = group.reduce((s, x) => s + x.lng, 0) / group.length;
+    let parking = null, bestD = 1.2;
+    for (const pk of state.parkings) {
+      const d = haversineKm(cLat, cLng, pk.lat, pk.lng);
+      if (d < bestD) { bestD = d; parking = pk; }
+    }
+    clusters.push({ center:[cLat, cLng], points: group, parking });
+  }
+  return clusters;
+}
+
+function generateRoutes() {
+  const { items } = getFilteredLeadsWithStats();
+  if (!items.length) {
+    document.getElementById('routeOutput').innerHTML = '<div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Brak widocznych punktów do ułożenia trasy. Wróć do zakładki Szukaj lub zresetuj filtry.</div>';
+    return;
+  }
+  const numDays = Math.max(1, Math.min(5, Number(document.getElementById('rtDays').value) || 2));
+  const maxPerDay = Math.max(3, Math.min(25, Number(document.getElementById('rtMaxPerDay').value) || 15));
+  const clusterM = Math.max(200, Math.min(2000, Number(document.getElementById('rtClusterM').value) || 600));
+  const visitMin = Math.max(5, Math.min(45, Number(document.getElementById('rtVisitMin').value) || 12));
+
+  // Take top priority points up to capacity
+  const pool = items.slice(0, numDays * maxPerDay);
+  const clusters = clusterPoints(pool, clusterM);
+
+  // Assign clusters greedily to days keeping clusters compact
+  const days = Array.from({ length: numDays }, (_, i) => ({
+    dayIdx: i,
+    dayName: state.daySettings[i]?.dayName || 'Czw',
+    startTime: state.daySettings[i]?.startTime || '09:00',
+    stops: [],
+    clusters: []
+  }));
+
+  // Order clusters by early-closing priority then nearest neighbor
+  const remaining = [...clusters];
+  let curDay = 0;
+  let lastPt = null;
+  while (remaining.length) {
+    let pickIdx = 0;
+    if (lastPt) {
+      let best = Infinity;
+      remaining.forEach((c, idx) => {
+        const d = haversineKm(lastPt[0], lastPt[1], c.center[0], c.center[1]);
+        if (d < best) { best = d; pickIdx = idx; }
+      });
+    }
+    const cl = remaining.splice(pickIdx, 1)[0];
+    if (days[curDay].stops.length + cl.points.length > maxPerDay && days[curDay].stops.length > 0 && curDay < numDays - 1) {
+      curDay++;
+    }
+    // Sort inside cluster: early closing first
+    const dayNm = days[curDay].dayName;
+    cl.points.sort((a, b) => {
+      const ha = parseHoursForDay(a.hours, dayNm), hb = parseHoursForDay(b.hours, dayNm);
+      const ca = ha.status === 'open' ? ha.close : 9999;
+      const cb = hb.status === 'open' ? hb.close : 9999;
+      return ca - cb || b._score - a._score;
+    });
+    for (const pt of cl.points) {
+      if (days[curDay].stops.length >= maxPerDay && curDay < numDays - 1) curDay++;
+      days[curDay].stops.push(pt);
+    }
+    days[curDay].clusters.push(cl);
+    lastPt = cl.center;
+  }
+
+  // Build timing & route warnings
+  state.routes = days.filter(d => d.stops.length > 0);
+  renderRoutes(visitMin);
+  drawRoutesOnMap();
+  addLog(`Wygenerowano trasy: ${state.routes.length} dni, łącznie ${pool.length} punktów.`, 'ok');
+}
+
+function splitGmapsLinks(points, mode, originLabel, destLabel) {
+  const coords = points.map(p => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`);
+  const seq = [];
+  if (originLabel) seq.push(originLabel);
+  seq.push(...coords);
+  if (destLabel) seq.push(destLabel);
+  if (seq.length < 2) return [];
+  const links = [];
+  // Max 9 waypoints per Google Maps URL => 11 total points per segment
+  let i = 0;
+  while (i < seq.length - 1) {
+    const chunk = seq.slice(i, i + 11);
+    const orig = encodeURIComponent(chunk[0]);
+    const dest = encodeURIComponent(chunk[chunk.length - 1]);
+    const wps = chunk.slice(1, -1).map(encodeURIComponent).join('|');
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${orig}&destination=${dest}${wps ? '&waypoints=' + wps : ''}&travelmode=${mode}`;
+    links.push({ url, count: chunk.length, fromIdx: i + 1, toIdx: i + chunk.length });
+    i += 10;
+  }
+  return links;
+}
+
+function renderRoutes(visitMin) {
+  if (visitMin == null) visitMin = Math.max(5, Math.min(45, Number(document.getElementById('rtVisitMin')?.value) || 12));
+  const box = document.getElementById('routeOutput');
+  if (!state.routes.length) { box.innerHTML = ''; return; }
+  const originLbl = document.getElementById('rtOrigin').value.trim();
+  const hotelLbl = document.getElementById('rtHotel').value.trim();
+  const exitLbl = document.getElementById('rtExit').value.trim();
+  const colors = ['#0f766e','#7c3aed','#0284c7','#d97706','#e11d48'];
+
+  box.innerHTML = state.routes.map((day, di) => {
+    const col = colors[di % colors.length];
+    let tMin = timeToMin(day.startTime) ?? 540;
+    let totalKm = 0;
+    const rows = day.stops.map((s, si) => {
+      if (si > 0) {
+        const dKm = haversineKm(day.stops[si-1].lat, day.stops[si-1].lng, s.lat, s.lng) * 1.25;
+        totalKm += dKm;
+        tMin += Math.max(4, Math.round(dKm * 3));
+      }
+      const arr = tMin;
+      tMin += visitMin;
+      const hrs = parseHoursForDay(s.hours, day.dayName);
+      let badge = '';
+      if (hrs.status === 'closed') badge = `<span class="px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold text-[10px]">Nieczynne w ${day.dayName}</span>`;
+      else if (hrs.status === 'open' && arr > hrs.close - 20) badge = `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">Ryzyko po zamknięciu (${minToHHMM(hrs.close)})</span>`;
+      else if (hrs.status === 'unknown') badge = `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">Brak godz. — zadzwoń</span>`;
+      else badge = `<span class="text-[10px] text-emerald-700">${minToHHMM(hrs.open)}–${minToHHMM(hrs.close)}</span>`;
+
+      return `<div class="flex items-start gap-2 py-1.5 border-b border-slate-100 last:border-0 text-[11px]">
+        <div class="w-6 h-6 rounded-full text-white font-bold flex items-center justify-center shrink-0 text-[10px]" style="background:${col}">${di+1}.${si+1}</div>
+        <div class="min-w-0 flex-1">
+          <div class="font-semibold text-slate-900 truncate cursor-pointer hover:text-teal-700" onclick="openClientCard('${esc(s.id)}')">${esc(s.name)}</div>
+          <div class="text-slate-500 truncate">${esc(s.address || 'Brak adresu')} · ok. <b>${minToHHMM(arr)}</b></div>
+          <div class="mt-0.5">${badge}</div>
+        </div>
+        <div class="flex flex-col gap-0.5 shrink-0">
+          <button onclick="moveStop(${di},${si},-1)" class="px-1 text-[10px] border rounded hover:bg-slate-100">▲</button>
+          <button onclick="moveStop(${di},${si},1)" class="px-1 text-[10px] border rounded hover:bg-slate-100">▼</button>
+        </div>
+        <button onclick="removeStop(${di},${si})" class="text-red-500 hover:text-red-700 font-bold text-xs px-1">×</button>
+      </div>`;
+    }).join('');
+
+    const startO = di === 0 ? originLbl : hotelLbl;
+    const endD = di === state.routes.length - 1 ? exitLbl : hotelLbl;
+    const links = splitGmapsLinks(day.stops, 'driving', startO, endD);
+    const linksHtml = links.map((l, idx) =>
+      `<a target="_blank" rel="noopener" href="${esc(l.url)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-medium">Google Maps #${idx+1} (${l.count} pkt)</a>`
+    ).join(' ');
+
+    return `<div class="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div class="px-3 py-2 text-white flex items-center justify-between text-xs font-bold" style="background:${col}">
+        <span>Dzień ${di+1} (${day.dayName}, start ${day.startTime})</span>
+        <span>${day.stops.length} pkt · ~${totalKm.toFixed(1)} km</span>
+      </div>
+      <div class="p-2.5 space-y-2">
+        <div class="flex flex-wrap gap-1.5">${linksHtml}</div>
+        <div class="divide-y divide-slate-100">${rows}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function moveStop(di, si, dir) {
+  const arr = state.routes[di].stops;
+  const ni = si + dir;
+  if (ni < 0 || ni >= arr.length) return;
+  [arr[si], arr[ni]] = [arr[ni], arr[si]];
+  renderRoutes(); drawRoutesOnMap();
+}
+function removeStop(di, si) {
+  state.routes[di].stops.splice(si, 1);
+  renderRoutes(); drawRoutesOnMap();
+}
+function drawRoutesOnMap() {
+  if (!routeLayer) return;
+  routeLayer.clearLayers();
+  const colors = ['#0f766e','#7c3aed','#0284c7','#d97706','#e11d48'];
+  state.routes.forEach((day, di) => {
+    const col = colors[di % colors.length];
+    const pts = day.stops.map(s => [s.lat, s.lng]);
+    if (pts.length >= 2) L.polyline(pts, { color: col, weight: 3, opacity: 0.75 }).addTo(routeLayer);
+    day.clusters.forEach(cl => {
+      L.circle(cl.center, { radius: Number(document.getElementById('rtClusterM').value)||600, color:col, weight:1, fillOpacity:0.06 }).addTo(routeLayer);
+    });
+  });
+}
+
+// =========================================================================
+// LIST & CRM RENDER
+// =========================================================================
+function renderList(items, stats) {
+  const box = document.getElementById('candidateList');
+  const sum = document.getElementById('hiddenSummary');
+  const parts = [];
+  if (stats.crm) parts.push(`CRM: ${stats.crm}`);
+  if (stats.blacklist) parts.push(`zaop.: ${stats.blacklist}`);
+  if (stats.spatial) parts.push(`obszar: ${stats.spatial}`);
+  if (stats.reviews) parts.push(`opinie: ${stats.reviews}`);
+  if (stats.rating) parts.push(`ocena: ${stats.rating}`);
+  if (stats.type) parts.push(`typ: ${stats.type}`);
+  if (stats.text) parts.push(`fraza: ${stats.text}`);
+  if (stats.mode) parts.push(`tryb: ${stats.mode}`);
+  sum.innerHTML = `<span>Widoczne: <b>${items.length}</b>${parts.length ? ` · Ukryte: ${parts.join(', ')}` : ''}</span><button onclick="resetFilters()" class="text-teal-700 hover:underline font-medium shrink-0">Resetuj</button>`;
+
+  if (!items.length) {
+    box.innerHTML = '<div class="text-xs text-slate-500 bg-white border border-slate-200 rounded-xl p-4 text-center">Brak punktów spełniających filtry. Kliknij „Resetuj” lub pobierz nowe punkty w zakładce Szukaj.</div>';
+    return;
+  }
+  box.innerHTML = items.map(it => {
+    const typeCls = it._type === 'LAB' ? 'bg-violet-100 text-violet-800' : it._type === 'CAD/CAM' ? 'bg-sky-100 text-sky-800' : it._type === 'Klinika A' ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-700';
+    return `<div onclick="openClientCard('${esc(it.id)}')" class="bg-white border border-slate-200 hover:border-teal-600 rounded-xl p-2.5 cursor-pointer transition shadow-xs">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex flex-wrap gap-1 mb-0.5">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${typeCls}">${esc(it._type)}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">ICP ${it._score}</span>
+            ${it._visit ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800">${esc(it._visit.outcome)}</span>` : ''}
+            ${it._crm ? `<span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-100 text-amber-800">${esc(it._crm.status)}</span>` : ''}
+          </div>
+          <div class="font-semibold text-xs text-slate-900 truncate">${esc(it.name)}</div>
+          <div class="text-[11px] text-slate-500 truncate">${esc(it.address || 'Brak adresu')}</div>
+        </div>
+        <div class="text-right shrink-0 text-[10.5px] text-slate-500">
+          ${it.rating ? `<div class="font-bold text-slate-800">★ ${it.rating}</div>` : ''}
+          ${it.reviews ? `<div>${it.reviews} op.</div>` : ''}
+          <div class="text-[9.5px] text-slate-400">${esc(it.source||'')}</div>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderCrmTab() {
+  const f = stripAccents((document.getElementById('crmFilterInput').value || '').trim());
+  const counts = {};
+  state.crm.forEach(c => counts[c.status] = (counts[c.status]||0) + 1);
+  document.getElementById('crmSummaryBadges').innerHTML = Object.entries(counts)
+    .map(([k, v]) => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200">${esc(k)}: <b>${v}</b></span>`).join('');
+  const filtered = state.crm.filter(c => {
+    if (!f) return true;
+    return stripAccents(`${c.name} ${c.address} ${c.note} ${c.status}`).includes(f);
+  }).slice(0, 200);
+  document.getElementById('crmList').innerHTML = filtered.length ? filtered.map(c => `
+    <div class="bg-white border border-slate-200 rounded-lg p-2 text-[11px]">
+      <div class="flex justify-between gap-2">
+        <span class="font-semibold text-slate-900 truncate">${esc(c.name)}</span>
+        <span class="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] shrink-0">${esc(c.status)}</span>
+      </div>
+      <div class="text-slate-500 truncate">${esc(c.address || '—')} ${c.day ? '· ' + esc(c.day) : ''}</div>
+      ${c.note ? `<div class="text-slate-600 mt-0.5 line-clamp-2">${esc(c.note)}</div>` : ''}
+      ${c.ownerNote ? `<div class="text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded mt-0.5">Opiekun: ${esc(c.ownerNote)}</div>` : ''}
+    </div>
+  `).join('') : '<div class="text-xs text-slate-400 text-center p-4">Brak rekordów CRM.</div>';
+}
+
+// =========================================================================
+// VISIT CARD MODAL
+// =========================================================================
+let activeLeadId = null;
+let activeOutcome = '';
+let activeProducts = new Set();
+
+function openClientCard(id) {
+  const lead = state.leads.find(l => l.id === id);
+  if (!lead) return;
+  activeLeadId = id;
+  const cls = classifyLead(lead);
+  const v = state.visits[id] || {};
+  activeOutcome = v.outcome || '';
+  activeProducts = new Set(v.products || []);
+
+  document.getElementById('cmName').textContent = lead.name;
+  document.getElementById('cmAddress').textContent = lead.address || 'Brak adresu';
+  document.getElementById('cmBadges').innerHTML = `
+    <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-teal-100 text-teal-800">${esc(cls.type)}</span>
+    <span class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-700">ICP ${cls.score}/100</span>
+    <span class="px-2 py-0.5 rounded-full text-[10.5px] bg-slate-100 text-slate-600">${esc(lead.source||'')}</span>
+  `;
+  document.getElementById('cmMeta').innerHTML = `
+    <div><span class="text-slate-400">Ocena:</span> <b>${lead.rating ? '★ ' + lead.rating + ' (' + (lead.reviews||0) + ')' : 'brak'}</b></div>
+    <div><span class="text-slate-400">Godziny:</span> <b>${esc(lead.hours || 'brak danych')}</b></div>
+  `;
+  const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(lead.lat + ',' + lead.lng)}`;
+  document.getElementById('cmActions').innerHTML = `
+    <a href="${lead.phone ? 'tel:' + esc(lead.phone) : '#'}" class="py-1.5 rounded-lg text-center border text-[11px] font-medium ${lead.phone?'bg-emerald-50 border-emerald-200 text-emerald-800':'opacity-40 pointer-events-none'}">Zadzwoń</a>
+    <a href="${esc(navUrl)}" target="_blank" rel="noopener" class="py-1.5 rounded-lg text-center bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-medium">Nawiguj</a>
+    <a href="${lead.website ? esc(lead.website) : '#'}" target="_blank" rel="noopener" class="py-1.5 rounded-lg text-center border text-[11px] font-medium ${lead.website?'bg-slate-50 border-slate-300 text-slate-800':'opacity-40 pointer-events-none'}">WWW</a>
+    <button onclick="copyLeadAddr('${esc(lead.id)}')" class="py-1.5 rounded-lg text-center bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-medium">Kopiuj</button>
+  `;
+  renderCardPills();
+  document.getElementById('cmPhone').value = v.phone ?? lead.phone ?? '';
+  document.getElementById('cmEmail').value = v.email ?? '';
+  document.getElementById('cmNip').value = v.nip ?? '';
+  document.getElementById('cmNote').value = v.note ?? '';
+  document.getElementById('cmOwnerNote').value = v.ownerNote ?? '';
+  openModal('clientModal');
+}
+function renderCardPills() {
+  document.getElementById('cmOutcomePills').innerHTML = OUTCOMES.map(o =>
+    `<button type="button" onclick="activeOutcome='${esc(o)}'; renderCardPills();" class="px-2.5 py-1 rounded-full border text-[11px] font-medium ${activeOutcome===o?'bg-teal-700 text-white border-teal-700':'bg-white text-slate-700 border-slate-300'}">${esc(o)}</button>`
+  ).join('');
+  document.getElementById('cmProductPills').innerHTML = PRODUCTS.map(p =>
+    `<button type="button" onclick="activeProducts.has('${esc(p)}')?activeProducts.delete('${esc(p)}'):activeProducts.add('${esc(p)}'); renderCardPills();" class="px-2.5 py-1 rounded-full border text-[11px] font-medium ${activeProducts.has(p)?'bg-violet-600 text-white border-violet-600':'bg-white text-slate-700 border-slate-300'}">${esc(p)}</button>`
+  ).join('');
+}
+function saveVisitCard() {
+  const lead = state.leads.find(l => l.id === activeLeadId);
+  if (!lead) return;
+  const prodStr = Array.from(activeProducts).join(', ');
+  const rawNote = document.getElementById('cmNote').value.trim();
+  const fullNote = [activeOutcome, prodStr ? `[${prodStr}]` : '', rawNote].filter(Boolean).join(' ');
+  const visit = {
+    outcome: activeOutcome || 'Notatka',
+    products: Array.from(activeProducts),
+    note: rawNote,
+    ownerNote: document.getElementById('cmOwnerNote').value.trim(),
+    phone: document.getElementById('cmPhone').value.trim(),
+    email: document.getElementById('cmEmail').value.trim(),
+    nip: document.getElementById('cmNip').value.trim(),
+    date: (function(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); })()
+  };
+  state.visits[lead.id] = visit;
+  const crmIdx = state.crm.findIndex(c => c.leadId === lead.id);
+  const crmRec = {
+    leadId: lead.id,
+    day: visit.date,
+    name: lead.name,
+    nip: visit.nip,
+    email: visit.email,
+    phone: visit.phone,
+    address: lead.address,
+    note: fullNote,
+    ownerNote: visit.ownerNote,
+    status: classifyCrmStatus(fullNote, visit.ownerNote),
+    isNew: true
+  };
+  if (crmIdx >= 0) state.crm[crmIdx] = crmRec; else state.crm.push(crmRec);
+  persistState();
+  closeModal('clientModal');
+  refreshAll();
+  addLog(`Zapisano wizytę: ${lead.name} (${visit.outcome})`, 'ok');
+}
+
+// =========================================================================
+// EXCEL IMPORT (CRM + SHIFTED FIELDS AUTO-FIX) & EXPORT
+// =========================================================================
+function excelDateToStr(v) {
+  if (v == null || v === '') return '';
+  if (v instanceof Date && !isNaN(v)) {
+    const yy = v.getFullYear(), mm = String(v.getMonth() + 1).padStart(2, '0'), dd = String(v.getDate()).padStart(2, '0');
+    return `${yy}-${mm}-${dd}`;
+  }
+  if (typeof v === 'number' && v > 25000 && v < 80000) {
+    const dt = new Date(Math.round((v - 25569) * 86400 * 1000));
+    return dt.toISOString().slice(0, 10);
+  }
+  return String(v).trim();
+}
+function pickCol(row, candidates) {
+  const keys = Object.keys(row);
+  for (const c of candidates) {
+    const hit = keys.find(k => stripAccents(k).trim() === stripAccents(c).trim());
+    if (hit !== undefined) return row[hit];
+  }
+  return '';
+}
+function handleCrmFile(file) {
+  if (!file) return;
+  if (typeof XLSX === 'undefined') {
+    alert('Biblioteka SheetJS (XLSX) nie załadowała się. Otwórz aplikację z dostępem do internetu.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const wb = XLSX.read(e.target.result, { type: 'array', cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+      let fixedEmail = 0, fixedAddr = 0, skipped = 0, merged = 0;
+      const parsed = [];
+      for (const r of rows) {
+        const name = String(pickCol(r, ['Nazwa','name']) || '').trim();
+        if (!name) { skipped++; continue; }
+        let day = excelDateToStr(pickCol(r, ['Dzień tygodnia','dzien tygodnia','data']));
+        let nip = String(pickCol(r, ['NIP']) || '').trim();
+        let email = String(pickCol(r, ['Email','e-mail']) || '').trim();
+        let phone = String(pickCol(r, ['Telefon','tel']) || '').trim();
+        let addr = String(pickCol(r, ['Adres','ulica']) || '').trim();
+        const note = String(pickCol(r, ['Notatka']) || '').trim();
+        const ownerNote = String(pickCol(r, ['Adnotacja Opiekuna','opiekun']) || '').trim();
+
+        // Detect shifted email/address inside Telefon column
+        if (phone && phone.includes('@')) {
+          if (!email) email = phone;
+          phone = ''; fixedEmail++;
+        } else if (phone && !addr && (/,|ul\.|al\.|gdańsk|gdansk|olsztyn|warszaw|sopot|gdyni/i.test(phone) || !/\d{6,}/.test(phone.replace(/\D/g,'')))) {
+          if (/[a-zA-Z]{3,}/.test(phone)) {
+            addr = phone; phone = ''; fixedAddr++;
+          }
+        }
+        // Detect email in Adres
+        if (addr && addr.includes('@') && !addr.includes(',')) {
+          if (!email) email = addr;
+          addr = ''; fixedEmail++;
+        }
+        const status = classifyCrmStatus(note, ownerNote);
+        const dup = parsed.find(x => isFuzzySameEntity(x.name, x.address, name, addr));
+        if (dup) {
+          dup.note = [dup.note, note].filter(Boolean).join(' | ');
+          if (!dup.address && addr) dup.address = addr;
+          if (!dup.phone && phone) dup.phone = phone;
+          if (!dup.email && email) dup.email = email;
+          merged++;
+          continue;
+        }
+        parsed.push({ day, name, nip, email, phone, address: addr, note, ownerNote, status, isNew:false });
+      }
+      if (document.getElementById('crmReplaceChk').checked) {
+        state.crm = parsed;
+        state.demoActive = false;
+      } else {
+        state.crm.push(...parsed);
+      }
+      persistState();
+      closeModal('crmImportModal');
+      const rep = document.getElementById('crmImportReport');
+      rep.classList.remove('hidden');
+      rep.innerHTML = `Zaimportowano <b>${parsed.length}</b> unikalnych rekordów · Naprawiono e-maile: <b>${fixedEmail}</b> · Naprawiono adresy: <b>${fixedAddr}</b> · Pominięto puste/nagłówki: <b>${skipped}</b> · Scalono duplikaty: <b>${merged}</b>.`;
+      addLog(`Import CRM OK: ${parsed.length} rekordów (napr. email: ${fixedEmail}, adres: ${fixedAddr}, duplikaty: ${merged}).`, 'ok');
+      switchTab('crm');
+      refreshAll();
+    } catch (err) {
+      addLog('Błąd importu XLSX: ' + err.message, 'err');
+      alert('Błąd importu pliku: ' + err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function handleLeadFile(file) {
+  if (!file || typeof XLSX === 'undefined') return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const wb = XLSX.read(e.target.result, { type: 'array' });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+      const center = map ? map.getCenter() : { lat: 54.352, lng: 18.646 };
+      const items = rows.map((r, i) => {
+        const name = String(pickCol(r, ['Nazwa','name']) || '').trim();
+        if (!name) return null;
+        const lat = Number(pickCol(r, ['Lat','latitude','szerokosc']));
+        const lng = Number(pickCol(r, ['Lng','lon','longitude','dlugosc']));
+        return {
+          id: 'imp_' + Date.now() + '_' + i,
+          name,
+          address: String(pickCol(r, ['Adres','address']) || '').trim(),
+          phone: String(pickCol(r, ['Telefon','phone']) || '').trim(),
+          website: String(pickCol(r, ['WWW','website']) || '').trim(),
+          hours: String(pickCol(r, ['Godziny','hours']) || '').trim(),
+          rating: Number(pickCol(r, ['Ocena','rating'])) || 0,
+          reviews: Number(pickCol(r, ['Opinie','reviews'])) || 0,
+          lat: !isNaN(lat) && lat !== 0 ? lat : center.lat + (Math.random()-0.5)*0.02,
+          lng: !isNaN(lng) && lng !== 0 ? lng : center.lng + (Math.random()-0.5)*0.03,
+          source: 'Import'
+        };
+      }).filter(Boolean);
+      const added = mergeLeads(items);
+      persistState(); closeModal('leadImportModal'); refreshAll(); switchTab('list');
+      addLog(`Zaimportowano ${added} nowych kandydatów z pliku.`, 'ok');
+    } catch (err) {
+      addLog('Błąd importu kandydatów: ' + err.message, 'err');
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function addManualLead() {
+  const name = document.getElementById('manName').value.trim();
+  if (!name) return;
+  const c = map ? map.getCenter() : { lat:54.352, lng:18.646 };
+  state.leads.push({
+    id: 'man_' + Date.now(),
+    name,
+    address: document.getElementById('manAddr').value.trim(),
+    phone: document.getElementById('manPhone').value.trim(),
+    hours: document.getElementById('manHours').value.trim(),
+    website: document.getElementById('manWebsite').value.trim(),
+    reviews: Number(document.getElementById('manReviews').value) || 0,
+    rating: 0,
+    lat: c.lat,
+    lng: c.lng,
+    source: 'Ręcznie'
+  });
+  persistState(); closeModal('addManualModal'); refreshAll();
+  addLog(`Dodano ręcznie: ${name}`, 'ok');
+}
+
+function exportXlsx(mode) {
+  if (typeof XLSX === 'undefined') { alert('SheetJS CDN nie jest dostępny.'); return; }
+  const toRow = c => ({
+    'Dzień tygodnia ': c.day || '',
+    'Nazwa': c.name || '',
+    'NIP': c.nip || '',
+    'Email': c.email || '',
+    'Telefon ': c.phone || '',
+    'Adres': c.address || '',
+    'Notatka': c.note || '',
+    'Adnotacja Opiekuna': c.ownerNote || ''
+  });
+  const wb = XLSX.utils.book_new();
+  const base = mode === 'new' ? state.crm.filter(c => c.isNew) : state.crm;
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(base.map(toRow)), 'Sheet1');
+  if (mode === 'multi') {
+    const queue = state.crm.filter(c => (c.ownerNote && c.ownerNote.trim()) || /Gorący|Ciepły/.test(c.status));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(queue.map(toRow)), 'Kolejka dla Opiekuna');
+  }
+  XLSX.writeFile(wb, `DentalScout_export_${mode}_${new Date().toISOString().slice(0,10)}.xlsx`);
+  closeModal('exportModal');
+}
+
+// =========================================================================
+// CONTROLS & UI HELPERS
+// =========================================================================
+function setListMode(m) {
+  state.listMode = m;
+  document.querySelectorAll('.mode-btn').forEach(b => {
+    const active = b.dataset.mode === m;
+    b.className = 'mode-btn py-1.5 rounded-lg ' + (active ? 'bg-teal-700 text-white' : 'bg-white border border-slate-200 text-slate-600');
+  });
+  refreshAll();
+}
+function resetFilters() {
+  state.textFilter = '';
+  document.getElementById('listSearchInput').value = '';
+  state.minReviews = 0; document.getElementById('minRevRange').value = 0; document.getElementById('minRevLbl').textContent = '0';
+  state.minRating = 0; document.getElementById('minRatRange').value = 0; document.getElementById('minRatLbl').textContent = '0.0';
+  state.hideBlacklist = true; document.getElementById('hideBlacklistChk').checked = true;
+  document.querySelectorAll('.type-filter').forEach(el => el.checked = true);
+  setListMode('all');
+}
+function clearDemoData() {
+  state.leads = state.leads.filter(l => l.source !== 'DEMO');
+  state.parkings = state.parkings.filter(p => !String(p.name).startsWith('[DEMO]'));
+  state.crm = state.crm.filter(c => !String(c.name).startsWith('[DEMO]'));
+  state.demoActive = false;
+  persistState(); refreshAll();
+  addLog('Wyczyszczono dane demonstracyjne.', 'ok');
+}
+function restoreDemoData() {
+  state.leads = createDemoLeads();
+  state.parkings = createDemoParkings();
+  state.crm = createDemoCrm();
+  state.demoActive = true;
+  persistState(); refreshAll();
+  if (map) map.setView([54.375, 18.615], 12);
+}
+function clearAllCrm() {
+  if (!confirm('Usunąć całą zapisaną bazę CRM z przeglądarki?')) return;
+  state.crm = []; state.visits = {}; persistState(); refreshAll();
+}
+function saveSettings() {
+  state.googleApiKey = document.getElementById('setGoogleKey').value.trim();
+  state.googleQueries = document.getElementById('setGoogleQueries').value.split('\n').map(x => x.trim()).filter(Boolean);
+  state.blacklist = document.getElementById('setBlacklist').value.split(',').map(x => x.trim()).filter(Boolean);
+  persistState(); closeModal('settingsModal'); refreshAll();
+  addLog('Zapisano ustawienia API i czarnej listy.', 'ok');
+}
+
+function openModal(id) {
+  if (id === 'settingsModal') {
+    document.getElementById('setGoogleKey').value = state.googleApiKey || '';
+    document.getElementById('setGoogleQueries').value = (state.googleQueries || DEFAULT_GOOGLE_QUERIES).join('\n');
+    document.getElementById('setBlacklist').value = (state.blacklist || DEFAULT_BLACKLIST).join(', ');
+  }
+  document.getElementById(id).classList.remove('hidden');
+}
+function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+function switchTab(tab) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.add('hidden'));
+  document.getElementById('tab-' + tab)?.classList.remove('hidden');
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    const active = b.dataset.tab === tab;
+    b.className = 'tab-btn py-2.5 border-b-2 ' + (active ? 'border-teal-700 text-teal-800 bg-white' : 'border-transparent text-slate-600 hover:text-slate-900');
+  });
+  if (window.innerWidth < 1024) {
+    document.getElementById('sidebarPanel').classList.remove('mobile-hidden');
+    document.getElementById('mapPanel').classList.add('mobile-hidden');
+    document.querySelectorAll('.mtab-btn').forEach(b => {
+      b.className = 'mtab-btn flex flex-col items-center justify-center ' + (b.dataset.mtab === tab ? 'text-teal-700' : 'text-slate-500');
+    });
+  }
+}
+function switchMobileTab(t) {
+  document.querySelectorAll('.mtab-btn').forEach(b => {
+    b.className = 'mtab-btn flex flex-col items-center justify-center ' + (b.dataset.mtab === t ? 'text-teal-700' : 'text-slate-500');
+  });
+  if (t === 'map') {
+    document.getElementById('sidebarPanel').classList.add('mobile-hidden');
+    document.getElementById('mapPanel').classList.remove('mobile-hidden');
+    setTimeout(() => map && map.invalidateSize(), 100);
+  } else {
+    switchTab(t);
+  }
+}
+
+function refreshAll() {
+  const { items, stats } = getFilteredLeadsWithStats();
+  renderList(items, stats);
+  renderMarkers(items);
+  renderCrmTab();
+  document.getElementById('tabListCount').textContent = items.length;
+  document.getElementById('tabCrmCount').textContent = state.crm.length;
+  document.getElementById('demoBadge').classList.toggle('hidden', !state.demoActive);
+  document.getElementById('headerStats').textContent = `CRM: ${state.crm.length} · Widoczne: ${items.length} · Wizyty: ${Object.keys(state.visits).length}`;
+}
+
+// Drag & Drop for CRM modal
+const dz = document.getElementById('crmDropZone');
+if (dz) {
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('border-teal-600'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('border-teal-600'));
+  dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('border-teal-600'); if (e.dataTransfer.files[0]) handleCrmFile(e.dataTransfer.files[0]); });
+}
+
+// Boot
+loadSavedState();
+initMap();
+renderDayConfigs();
+refreshAll();
+if (location.protocol === 'file:') {
+  const b = document.getElementById('envBanner');
+  b.classList.remove('hidden');
+  document.getElementById('envBannerText').textContent = 'Otwarte lokalnie (file://): OSM/Photon zazwyczaj działają, ale Google Places API może wymagać uruchomienia przez http://localhost:8000.';
+} else if (window.self !== window.top) {
+  const b = document.getElementById('envBanner');
+  b.classList.remove('hidden');
+  document.getElementById('envBannerText').textContent = 'Uwaga: działasz w oknie podglądu (iframe). Zewnętrzne wyszukiwanie API bywa tu blokowane — otwórz pobrany plik DentalScout_PL.html w zwykłej przeglądarce.';
+}
+addLog('DentalScout PL uruchomiony.', 'ok');
+</script>
+</body>
+</html>
